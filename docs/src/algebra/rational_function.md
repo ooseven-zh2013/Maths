@@ -18,6 +18,7 @@
 | 化简 | `simplify()`（幂等） |
 | 运算 | `+ - *`（返回 `RationalFunction`）、`/`（返回 `Result`）、一元 `-`、`+= -= *=` |
 | 判等 | `operator==` —— **交叉相乘**，不依赖化简 |
+| 求导 | `derivative(variable) -> Result<RationalFunction>` |
 | 代入 | `substitute(scope) -> Result<RationalFunction>`、`evaluate(scope) -> Result<Fraction>` |
 | 归约 | `toPolynomial() -> Result<Polynomial>` |
 | 输出 | `str()`、`latex()` |
@@ -82,6 +83,37 @@ L1 和 L3 不产生任何约束。
 
 即使两个分式写法不同、靠 L1/L2 约不到一起，判等依然正确 ——
 这正是「不做多项式 GCD 却语义仍然可靠」的原因。
+
+## 求导
+
+```cpp
+Result<RationalFunction> derivative(const Variable &variable) const;
+```
+
+对 `variable` 求（偏）导，系数视为常数，按商法则计算：`P/Q → (P′Q − PQ′)/Q²`。
+
+- 分子、分母分别调用 `Polynomial::derivative(variable)`，支持多元偏导
+- 结果通过 `RationalFunction::make` 构造，因此照常走 L1/L2/L3 化简
+- 原式的 `discardedConstraints` 会原样带到结果上；`make` 化简中新产生的约束也照常记录
+  —— 原式没定义的点，导函数同样没定义
+- 分子为零、或分子分母都不含 `variable` 时，直接返回零分式（同样保留 `discardedConstraints`）
+- 中间求导或多项式相乘失败时（如 `NumericOverflow`、`ExponentOverflow`）原样返回错误码
+
+模板类 `RationalFunctionOf<Coefficient>` 提供该方法，所以 `AlgebraicRationalFunction`
+（系数为 `RealAlgebraicNumber`）同样可用。
+
+```cpp
+const Result<RationalFunction> d = r.derivative(Variable("x"));
+```
+
+| 原式 | 对 x 求导 | 说明 |
+| --- | --- | --- |
+| `x^3 + 2x^2 - 5x + 7` | `3x^2 + 4x - 5` | 多项式逐项求导 |
+| `1/x` | `-\frac{1}{x^2}` | 商法则 |
+| `(x^2 + 1)/x` | `\frac{x^2 - 1}{x^2}` | 分子、分母都含 x |
+| `x/(x + 1)` | `\frac{1}{x^2 + 2x + 1}` | 商法则；不做因式分解，分母展开 |
+| `x^2 y` | 对 x：`2xy`；对 y：`x^2` | 多元偏导 |
+| `x^2/x`（化简为 `x`，约束 `x ≠ 0`） | `1`，且仍带约束 `x ≠ 0` | 定义域约束随导数保留 |
 
 ## 化为多项式（长除法）
 

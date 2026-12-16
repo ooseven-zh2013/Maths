@@ -42,6 +42,7 @@ e.latex();  e.str();
 | `simplify()` | 各表示**都已经是规范形**，目前原样返回（见下「不做的事」） |
 | `substitute(const Scope&)` | 代入。支持有理式与根式 |
 | `evaluate(const Scope&)` | 在给定点求值 → `RealAlgebraicNumber`（**精确值**） |
+| `derivative(const Variable&)` | 对变量求（偏）导。支持有理式与代数系数有理式；纯数值视为常数返回有理式零；根式 / 塔 / 分段返回 `DerivativeNotSupported` |
 | `representation()` | 当前用的哪种表示（**实现细节**，仅为诊断与测试公开） |
 | `asRational()` / `asAlgebraicNumber()` / … | **逃生舱**：返回对应类型的指针，不是那种表示则 `nullptr` |
 
@@ -79,6 +80,50 @@ e.latex();  e.str();
 - 绝对值的两个专属码：`NestedAbsoluteValue`（嵌套绝对值）与
   `AbsoluteValueOverRadical`（绝对值里带根号且装不进分段/塔）—— 不再落回
   `InvalidExpression`，也不再被内部改写的 `NestedRadical` 盖住
+
+## 求导
+
+```cpp
+Result<Expression> derivative(const Variable &variable) const;
+```
+
+按 `variable` 求（偏）导，按内部表示分派：
+
+| 表示 | 行为 |
+| --- | --- |
+| `Rational` | 调用 `RationalFunction::derivative`，支持多元偏导 |
+| `AlgebraicRational` | 调用 `AlgebraicRationalFunction::derivative`（模板复用同一套商法则） |
+| 纯数值 `AlgebraicNumber` | 与变量无关，视为常数；返回 `Rational` 表示的零（`0`） |
+| `Radical` / `Tower` / `MultiTower` / `Piecewise` / `MultiPiecewise` | 暂不支持，返回 `DerivativeNotSupported`（`describe` 为「这种表示暂时不支持求导（目前只支持有理式与代数系数有理式）」） |
+
+```cpp
+auto d = Expression::parse("x^2 + 3*x + 1").unwrap()
+             .derivative(Variable("x")).unwrap();
+d.representation();   // Rational
+d.latex();            // "2x + 3"
+d.variables();        // {x}
+
+auto partial = Expression::parse("x^2*y").unwrap()
+                   .derivative(Variable("x")).unwrap();
+partial.variables();  // {x, y}
+
+auto constant = Expression::parse("\\sqrt{2}").unwrap()
+                    .derivative(Variable("x")).unwrap();
+constant.representation();   // Rational
+constant.latex();            // "0"
+
+auto algebraic = Expression::parse("\\sqrt{2}*x").unwrap()
+                     .derivative(Variable("x")).unwrap();
+algebraic.representation();  // AlgebraicRational
+algebraic.latex();           // "\\sqrt{2}"
+
+Expression::parse("\\sqrt{x}").unwrap().derivative(Variable("x"));
+// Err(DerivativeNotSupported)
+```
+
+失败诊断：只有根式 / 塔 / 分段等没有导数实现的表示会报 `DerivativeNotSupported`；
+有理式与代数系数有理式内部的错误（如 `NumericOverflow`、`ExponentOverflow`）原样向上传播；
+定义域约束（`discardedConstraints`）保留在结果的有理式 / 代数系数有理式中。
 
 ## 为什么它单独成一个模块
 

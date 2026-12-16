@@ -14,7 +14,8 @@
 | `RationalFunctionOf<C>` | `RationalFunction` | `AlgebraicRationalFunction` |
 | `ScopeOf<C>` | `Scope` | `AlgebraicScope` |
 
-因为是同一套代码，化简规则、定义域约束、错误码与有理系数版本天然一致。
+因为是同一套代码，化简规则、定义域约束、错误码与有理系数版本天然一致；求导能力也自动继承，
+`AlgebraicRationalFunction` 直接拥有 `derivative(variable)`（见 [rational_function.md](rational_function.md#求导)）。
 
 ```cpp
 AlgebraicScope scope;

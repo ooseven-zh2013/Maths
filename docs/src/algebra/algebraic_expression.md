@@ -76,6 +76,7 @@ if (merged.back().second > std::numeric_limits<ull>::max() - factor.second) {
 | 转换 | `toMonomial() -> Result<Monomial>`（多于一项则 `NotAMonomial`） |
 | 加减乘 | `+ -` 返回 `Polynomial`；`*` 返回 `Result<Polynomial>`（指数溢出） |
 | 复合赋值 | `+= -= *=` —— 失败抛 `MathsException` |
+| 求导 | `derivative(variable) -> Result<Polynomial>` —— 逐项对 `variable` 求偏导 |
 | 代入 | `substitute(scope) -> RationalFunction`、`evaluate(scope) -> Result<Fraction>` |
 | 构造辅助 | `addTerm(VarPowers, Fraction)` —— **public**，合并同类项 + 删零项 |
 | 输出 | `str()`、`latex()` |
@@ -85,6 +86,11 @@ if (merged.back().second > std::numeric_limits<ull>::max() - factor.second) {
 
 `addTerm` 之所以是 public，是为了让 `RationalFunction` 这类需要逐项构建多项式的代码
 复用同一套规范化逻辑，而不是再实现一遍。
+
+`derivative` 对每一项把 `variable` 的指数减一、系数乘上原指数，其余变量因子保持不变；
+不含该变量的项直接略去（该项导数为 0），系数视为常数。支持多元多项式；指数超出
+`long long` 可表示范围时返回 `NumericOverflow`，系数运算失败也会把错误码原样返回。
+实现位于模板 `PolynomialOf<Coefficient>`，因此 `Polynomial` 与 `AlgebraicPolynomial` 都可用。
 
 ## 坑：存储序 ≠ 数学项序
 
@@ -142,4 +148,8 @@ p.str();      // "3 x^2 y + x"
 
 (p * p).unwrap().degree();   // 6
 p.toMonomial();              // Err(NotAMonomial)
+
+const Result<Polynomial> derivative = p.derivative(x);
+derivative.unwrap().str();   // "6 x y + 1"
+derivative.unwrap().latex(); // "6xy + 1"
 ```

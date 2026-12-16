@@ -91,6 +91,11 @@ public:
   // 在给定点求值 → 精确值。
   Result<RealAlgebraicNumber> evaluate(const Scope &point) const;
 
+  // 对 variable 求（偏）导。
+  // 支持有理式（含多元偏导）与代数系数有理式；纯数值（代数数）视为常数，导数为 0。
+  // 其余表示（根式 / 塔 / 分段）还没有导数实现，报 DerivativeNotSupported。
+  Result<Expression> derivative(const Variable &variable) const;
+
   // ==================== 逃生舱 ====================
   //
   // **多数调用方不需要下面这些。** 它们存在的唯一理由是「代码已经知道自己在处理
@@ -410,6 +415,39 @@ inline Result<RealAlgebraicNumber> Expression::evaluate(const Scope &point) cons
     return multiPiecewise_->at(point);
   }
   return Result<RealAlgebraicNumber>::err(MathsError::InvalidExpression);
+}
+
+inline Result<Expression> Expression::derivative(const Variable &variable) const {
+  if (rational_) {
+    const Result<RationalFunction> derived = rational_->derivative(variable);
+    if (derived.isErr()) {
+      return std::unexpected(derived.unwrapErr());
+    }
+    Expression result;
+    result.representation_ = Representation::Rational;
+    result.variables_ = derived.unwrap().variables();
+    result.assign(derived.unwrap());
+    return Result<Expression>(std::move(result));
+  }
+  if (algebraicNumber_) {
+    // 纯数值式子与变量无关：导数为 0
+    Expression result;
+    result.representation_ = Representation::Rational;
+    result.assign(RationalFunction());
+    return Result<Expression>(std::move(result));
+  }
+  if (algebraicRational_) {
+    const Result<AlgebraicRationalFunction> derived = algebraicRational_->derivative(variable);
+    if (derived.isErr()) {
+      return std::unexpected(derived.unwrapErr());
+    }
+    Expression result;
+    result.representation_ = Representation::AlgebraicRational;
+    result.variables_ = derived.unwrap().variables();
+    result.assign(derived.unwrap());
+    return Result<Expression>(std::move(result));
+  }
+  return Result<Expression>::err(MathsError::DerivativeNotSupported);
 }
 
 inline void Expression::assign(const RationalFunction &value) { rational_ = value; }

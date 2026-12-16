@@ -240,6 +240,49 @@ public:
     return (numerator * rhs.denominator).unwrap() == (rhs.numerator * denominator).unwrap();
   }
 
+  // ==================== 求导 ====================
+
+  // 对 variable 求（偏）导：P/Q → (P′Q − P Q′) / Q²；系数视为常数。
+  // 结果走 make 化简，并保留原式 discardedConstraints（原式没定义的点，导函数同样没定义）。
+  Result<RationalFunctionOf> derivative(const Variable &variable) const {
+    if (numerator.isZero() || !containsVariable(variable)) {
+      RationalFunctionOf zero;
+      for (const Variable &dropped : discarded) {
+        zero.noteDiscardedConstraint(dropped);
+      }
+      return Result<RationalFunctionOf>(std::move(zero));
+    }
+    const Result<PolynomialType> numeratorPrime = numerator.derivative(variable);
+    if (numeratorPrime.isErr()) {
+      return std::unexpected(numeratorPrime.unwrapErr());
+    }
+    const Result<PolynomialType> denominatorPrime = denominator.derivative(variable);
+    if (denominatorPrime.isErr()) {
+      return std::unexpected(denominatorPrime.unwrapErr());
+    }
+    const Result<PolynomialType> left = numeratorPrime.unwrap() * denominator;
+    if (left.isErr()) {
+      return std::unexpected(left.unwrapErr());
+    }
+    const Result<PolynomialType> right = numerator * denominatorPrime.unwrap();
+    if (right.isErr()) {
+      return std::unexpected(right.unwrapErr());
+    }
+    const Result<PolynomialType> bottom = denominator * denominator;
+    if (bottom.isErr()) {
+      return std::unexpected(bottom.unwrapErr());
+    }
+    Result<RationalFunctionOf> result = RationalFunctionOf::make(left.unwrap() - right.unwrap(), bottom.unwrap());
+    if (result.isErr()) {
+      return result;
+    }
+    RationalFunctionOf value = result.unwrap();
+    for (const Variable &dropped : discarded) {
+      value.noteDiscardedConstraint(dropped);
+    }
+    return Result<RationalFunctionOf>(std::move(value));
+  }
+
   // ==================== 代入与求值 ====================
   // 实现放在 scope.cppm（ScopeOf 的完整定义之后），此处只声明，避免循环依赖。
 

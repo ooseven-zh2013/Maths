@@ -186,6 +186,45 @@ struct InputExpression {
   bool writtenAsAbsoluteValue{false}; // 输入形如 |…| 或 √(g²)
 };
 
+// 求导前缀：`d/dx 式子`（x 可以是任意合法变量名）。
+// 前缀写残（缺变量 / 缺式子 / 变量名非法）时 error 非空，由 readExpression 统一报「不接受」。
+struct DerivativeRequest {
+  Variable variable;
+  std::string body;
+};
+struct DerivativePrefix {
+  std::optional<DerivativeRequest> request;
+  std::string error;
+};
+
+DerivativePrefix inspectDerivativePrefix(std::string_view line) {
+  const std::string trimmed = trim(line);
+  if (trimmed.rfind("d/d", 0) != 0) {
+    return {std::nullopt, ""};
+  }
+  std::size_t tokenEnd = 3;
+  while (tokenEnd < trimmed.size() && std::isspace(static_cast<unsigned char>(trimmed[tokenEnd])) == 0) {
+    ++tokenEnd;
+  }
+  const std::string name = trimmed.substr(3, tokenEnd - 3);
+  if (name.empty()) {
+    return {std::nullopt, "求导写成 d/dx 式子（d/d 后面紧接自变量名）"};
+  }
+  // 变量名读到空白为止，后面整个剩余部分都是要求导的式子
+  if (tokenEnd >= trimmed.size()) {
+    return {std::nullopt, "d/d" + name + " 后面缺要求导的式子"};
+  }
+  std::string body = trim(std::string_view(trimmed).substr(tokenEnd));
+  if (body.empty()) {
+    return {std::nullopt, "d/d" + name + " 后面缺要求导的式子"};
+  }
+  try {
+    return {DerivativeRequest{Variable(name), std::move(body)}, ""};
+  } catch (const MathsException &error) {
+    return {std::nullopt, "自变量名非法：" + std::string(describe(error.code()))};
+  }
+}
+
 // 反复索取式子，直到解析成功；输入流结束则返回 nullopt
 std::optional<InputExpression> readExpression() {
   while (true) {
@@ -199,27 +238,46 @@ std::optional<InputExpression> readExpression() {
       continue;
     }
 
+    const DerivativePrefix derivativePrefix = inspectDerivativePrefix(line);
+    if (!derivativePrefix.error.empty()) {
+      printFeedback("不接受", derivativePrefix.error);
+      continue;
+    }
+    const std::string_view expressionText =
+        derivativePrefix.request ? std::string_view(derivativePrefix.request->body) : std::string_view(line);
+
     // 「什么式子该走哪一档」由库决定 —— app 不再自己判断。
-    const Result<Expression> parsed = Expression::parse(line);
+    const Result<Expression> parsed = Expression::parse(expressionText);
     if (parsed.isOk()) {
+      Expression value = parsed.unwrap();
+      if (derivativePrefix.request) {
+        const Result<Expression> derived = parsed.unwrap().derivative(derivativePrefix.request->variable);
+        if (derived.isErr()) {
+          printFeedback("不接受", describe(derived.unwrapErr()));
+          continue;
+        }
+        value = derived.unwrap();
+        printField("求导", "d/d" + derivativePrefix.request->variable.str(), true);
+      }
       // 「解析为」要与「分段结果」用**同一套判定**（同一类输入不能给两种形态）：
       // 输入形如 |…| 或 √(g²) 时回显绝对值写法，其余给库给的规范形。
-      std::string shown = parsed.unwrap().latex();
-      if (parsed.unwrap().writtenAsAbsoluteValue()) {
-        if (const PiecewiseFunction *piece = parsed.unwrap().asPiecewise()) {
+      std::string shown = value.latex();
+      if (value.writtenAsAbsoluteValue()) {
+        if (const PiecewiseFunction *piece = value.asPiecewise()) {
           if (const std::optional<std::string> absolute = absoluteValueText(*piece, true)) {
             shown = *absolute;
           }
         }
       }
       printField("解析为", shown, true);
-      if (!parsed.unwrap().variables().empty()) {
-        printField("变量", variableList(parsed.unwrap().variables()), true);
+      if (!value.variables().empty()) {
+        printField("变量", variableList(value.variables()), true);
       }
-      if (const std::optional<std::string> hint = radicalHint(line)) {
+      if (const std::optional<std::string> hint = radicalHint(expressionText)) {
         printFeedback("提示", *hint); // sqrt(2) 这类会被当成变量相乘，解析成功但不是本意
       }
-      return InputExpression{parsed.unwrap(), trim(line), parsed.unwrap().writtenAsAbsoluteValue()};
+      const bool writtenAsAbsolute = value.writtenAsAbsoluteValue();
+      return InputExpression{std::move(value), trim(line), writtenAsAbsolute};
     }
 
     // 失败：报库给出的**最具体**原因，并把「用户可能写错了」的那一条提示分开讲。
@@ -230,7 +288,7 @@ std::optional<InputExpression> readExpression() {
       reason = "绝对值里面不能再带根号";
     }
     printFeedback("不接受", reason);
-    if (const std::optional<std::string> hint = radicalHint(line)) {
+    if (const std::optional<std::string> hint = radicalHint(expressionText)) {
       printFeedback("提示", *hint);
     }
   }

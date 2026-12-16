@@ -501,6 +501,44 @@ public:
     return result;
   }
 
+  // 对 variable 求（偏）导：每一项该变量的指数减一，并乘上原指数；系数视为常数
+  Result<PolynomialOf> derivative(const Variable &variable) const {
+    PolynomialOf result;
+    for (const auto &[factors, coefficient] : terms) {
+      unsigned long long exponent = 0;
+      for (const auto &[name, power] : factors) {
+        if (name == variable) {
+          exponent = power;
+          break;
+        }
+      }
+      if (exponent == 0) {
+        continue; // 不含这个变量 ⇒ 这一项对它的偏导为 0
+      }
+      if (exponent > static_cast<unsigned long long>(std::numeric_limits<long long>::max())) {
+        return std::unexpected(MathsError::NumericOverflow);
+      }
+      VarPowers reduced;
+      reduced.reserve(factors.size());
+      for (const auto &[name, power] : factors) {
+        if (name == variable) {
+          if (power > 1) {
+            reduced.emplace_back(name, power - 1);
+          }
+          continue;
+        }
+        reduced.emplace_back(name, power);
+      }
+      try {
+        const Coefficient scale = Coefficient(Fraction(static_cast<long long>(exponent), 1));
+        result.addTerm(reduced, coefficient * scale);
+      } catch (const MathsException &error) {
+        return std::unexpected(error.code());
+      }
+    }
+    return Result<PolynomialOf>(std::move(result));
+  }
+
   // 化简后只剩不超过一项即为单项式（零多项式视为零单项式）
   bool isMonomial() const { return terms.size() <= 1; }
 
