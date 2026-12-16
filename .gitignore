@@ -29,6 +29,7 @@ out/
 
 # AI 助手工作目录（含会话记录与本地笔记，不入公开仓库）
 .workbuddy/
+.memory/
 .claude/
 .continue/
 .aider*
