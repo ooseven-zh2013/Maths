@@ -9,17 +9,11 @@
 #     改用 `--driver-mode=g++` 重新解析，而本项目实际按 MSVC 目标构建）
 #   - 写绝对路径不可移植（各人 LLVM 装在哪不一样），本文件是要提交的
 #
-# 已知局限（2026-09-27 实测，别再重复排查）：
-#   工具链是 clang 20.1.7，产出的 PCM（std.pcm / maths.pcm …）本机 clangd 22.1.8
-#   加载不了，报 `ast_file_version_too_old`；而 import 失败会连带把整个文件判成
-#   "标识符未定义"（实测一个 .cpp 衍生 20 条错）。这与当初删掉 CI 里 clang-tidy job
-#   是同一个根因；mcpp 的 llvm 包又是精简版、**不含 clangd**，所以没法让编辑器直接
-#   用工具链自带的那个 clangd。
-#   现状：剥掉模块缓存标志 + 屏蔽 module_not_found（见下），全项目 29 个源文件
-#   **零真实诊断**。代价是 `import maths;` / `import std;` 带来的类型没有补全与跳转。
-#   要真正拿回补全/跳转只有一条路：装一个与工具链同版本的 clangd（LLVM 20.1.7），
-#   让编辑器用它（VS Code 是 clangd.path，其他编辑器同理）。届时下面那三条 Remove
-#   和 Suppress 都可以撤掉，clangd 会直接读工具链产出的 .pcm。
+# 版本对齐：工具链是 clang 22.1.8（见 mcpp.toml），编辑器也要用同版本 clangd
+#   （VS Code 靠 .vscode/settings.json 的 clangd.path 指向本机安装位置，那个文件被
+#   gitignore）。版本对不上时 clangd 读不了工具链产出的 PCM（std.pcm / maths.pcm），
+#   `import maths;` 的类型会全失去补全/跳转，症状是一个 .cpp 衍生 20 条「标识符未定义」。
+#   工具链换版本时这一处要跟着换。
 #   不建议开 `--experimental-modules-support`：它要现场编译整个 std 模块，
 #   实测 `--check` 跑 5 分钟仍未完成。
 
@@ -32,14 +26,11 @@ CompileFlags:
     - "-Werror"          # 不把警告当错误，避免编辑器里一行警告红一片
     # ⚠️ 这里**曾经**剥掉过 `-fmodule-file=*` / `-fprebuilt-module-path=*` /
     # `-fmodule-output=*` 三条模块缓存标志，为的是让 clangd 别去啃版本对不上的 .pcm
-    # —— 当时本机是 clangd 22，工具链是 20.1.7，PCM 加载不了，
-    # 一个 .cpp 能衍生 20 条「标识符未定义」。
+    # —— 当时 clangd 与工具链版本错配，PCM 加载不了，一个 .cpp 能衍生 20 条「标识符未定义」。
     #
-    # 现在不需要了：编辑器改用 **与工具链同版本的 clangd 20.1.7**
-    # （`E://Tools//clangd-20.1.7//`，见 .vscode/settings.json 的 clangd.path），
-    # PCM 直接能读，那三条剥掉反而**害得 `import maths;` 的类型全都没有补全与跳转**。
-    # 工具链换了版本、而这里的版本没跟着换的话，就会退回「一个 .cpp 衍生 20 条错」的老症状
-    # —— 那种错法很有辨识度，看到先查 clangd 版本。
+    # 现在不需要了：clangd 与工具链同为 22.1.8，PCM 直接能读；剥掉反而
+    # **害得 `import maths;` 的类型全都没有补全与跳转**。看到「一个 .cpp 衍生 20 条错」
+    # 先查 clangd 版本。
 
 # 索引设置 - 控制代码索引行为
 Index:

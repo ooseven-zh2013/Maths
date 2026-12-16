@@ -242,7 +242,7 @@ jobs:
   tidy:
     name: clang-tidy
     runs-on: windows-latest
-    timeout-minutes: 60          # 28 个模块文件 × 约 1 分钟
+    timeout-minutes: 60          # 30 个仓库源文件 × 约 1 分钟
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -265,16 +265,16 @@ jobs:
       - name: Install mcpp
         run: pip install "mcpp-bin==2026.12.13.2"
 
-      # 官方发布包：从 llvmorg-20.1.7 这个 tag 的 git 检出构建 ⇒ 分支信息与 mcpp 的 clang 一致
+      # 官方发布包：从 llvmorg-22.1.8 这个 tag 的 git 检出构建 ⇒ 分支信息与 mcpp 的 clang 一致
       #
       # ⚠️ 路径**必须用相对路径或 $(pwd)**，不能直接用 $RUNNER_TEMP：
       #    Windows 上它是 `D://a//_temp` 这种反斜杠盘符路径，Git Bash 的 tar 会把 `D:`
       #    当成**远端主机名** → `tar: Cannot connect to D: resolve failed`（踩过）。
-      - name: Fetch LLVM 20.1.7 release
+      - name: Fetch LLVM 22.1.8 release
         shell: bash
         run: |
           set -e
-          url=https://github.com/llvm/llvm-project/releases/download/llvmorg-20.1.7/clang+llvm-20.1.7-x86_64-pc-windows-msvc.tar.xz
+          url=https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
           mkdir -p llvm-tmp
           curl -fsSL "$url" -o llvm-tmp/llvm.tar.xz
           tar -xf llvm-tmp/llvm.tar.xz -C llvm-tmp --strip-components=1
@@ -283,7 +283,7 @@ jobs:
           echo "CLANG_TIDY=$(pwd)/llvm-tmp/bin/clang-tidy.exe" >> "$GITHUB_ENV"
 
       # BMI 由 mcpp 的 clang 编，所以必须先 build（且目标要与 tidy 同为 windows）
-      # （compile_commands.json 不指望这一步产出 —— 新版 mcpp 已经不给了，
+      # （mcpp.toml 的 [build] compile_commands 让 mcpp build 把 DB 写到仓库根；
       #   缺的话 run-tidy.sh 自己 `--configure-only` 生成）
       - name: Build
         run: mcpp build
@@ -297,7 +297,7 @@ jobs:
 # **clang-tidy 的 job 加过，2026-10-05 又撤掉了** —— 试出来的结论记在这，免得再试一遍：
 #
 #   PyPI 的 `clang-tidy` wheel 里那个 clang **不是从 git 检出构建的官方版，没嵌 VCS 分支信息**。
-#   而 mcpp 的真 clang 20.1.7 编出的 BMI 头部记着 commit hash，clang 读模块文件时会比对
+#   而 mcpp 的真 clang 22.1.8 编出的 BMI 头部记着 commit hash，clang 读模块文件时会比对
 #   「built from a different branch」—— 编译器那半边是空的，于是**每个文件都报**
 #     module file '.../std.pcm' built from a different branch (…) than the compiler ()
 #   31 个文件 31 个「有问题」，全是假的。
@@ -313,4 +313,4 @@ jobs:
 #     size_t 回绕成 SIZE_MAX，那是未定义行为，bugprone/performance 都没报，只有
 #     clang-analyzer-core.BitwiseShift 报了。`.clang-tidy` 里现在开着 clang-analyzer-*。
 #
-# 要在 CI 上恢复 tidy，得先有一个**从 git 检出构建**的 clang-tidy 20.1.x 可用。
+# 要在 CI 上恢复 tidy，得先有一个**从 git 检出构建**的 clang-tidy 22.1.x 可用。

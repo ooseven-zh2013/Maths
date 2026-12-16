@@ -12,7 +12,7 @@
 #   sh scripts/run-tidy.sh            # 全部源文件（慢，见下面耗时）
 #   sh scripts/run-tidy.sh src/parser # 只跑路径含这个子串的文件
 #
-# ⚠️ **耗时**：模块文件约 57 秒一个（要读 .pcm），全量 28 个模块文件 ≈ 27 分钟。
+# ⚠️ **耗时**：模块文件约 57 秒一个（要读 .pcm），全量 30 个源文件 ≈ 27 分钟。
 #   日常只跑改动的那几个 —— 它不是能随手当快速检查用的东西。
 #
 # 依赖：仓库根要有 compile_commands.json（已在 .gitignore 里；本机别删，clangd 要读它）。
@@ -35,7 +35,7 @@ PYTHON="${PYTHON:-python3}"
 MCPP="${MCPP:-mcpp}"
 FILTER="${1:-}"
 
-# 找不到就退而从 Python 包里找 —— CI 上就是这么装的（pip install clang-tidy==20.1.0），
+# 找不到就退而从 Python 包里找（pip install clang-tidy==22.1.8），
 # 让脚本自己认，比在 workflow 里塞一段「算 exe 路径」的 Python 一行式稳得多。
 if [ ! -x "$TIDY" ]; then
   TIDY=$("$PYTHON" -c 'import clang_tidy, pathlib, sys
@@ -44,20 +44,20 @@ fi
 
 if [ ! -x "$TIDY" ]; then
   echo "找不到 clang-tidy。试过：$CLANG_TIDY 与 Python 包里的 clang_tidy.data" >&2
-  echo "装法：pip install clang-tidy==20.1.0（版本要与 mcpp 的 llvm 对齐）" >&2
+  echo "装法：pip install clang-tidy==22.1.8（版本要与 mcpp 的 llvm 对齐）" >&2
   echo "或把 site-packages/clang_tidy/data 拷到项目外，然后 export CLANG_TIDY=/path/to/bin/clang-tidy" >&2
   echo "（git-bash 里要给 E:/... 这样的正斜杠绝对路径，原生 Windows 程序不认 /e/...）" >&2
   exit 1
 fi
 
-# ⚠️ 版本告警（不阻断）：mcpp 的工具链固定 llvm@20.1.7。主版本不一致时 clang-tidy 读 BMI
+# ⚠️ 版本告警（不阻断）：mcpp 的工具链固定 llvm@22.1.8。主版本不一致时 clang-tidy 读 BMI
 #    的行为会变 —— 实测 LLVM 22 直接报 `module file ... uses an older format that is no
 #    longer supported`，即「响亮失败」而不是静默出错；但仍提醒一句，免得把这类报错
 #    误当成代码问题去查。
 tidy_version=$("$TIDY" --version 2>/dev/null | grep -oE 'version [0-9]+\.[0-9]+' | head -1)
 case "$tidy_version" in
-  "version 20"*) ;;
-  *) echo "⚠️ clang-tidy 是「$tidy_version」，与 mcpp 的 llvm@20.1.7 不一致 —— 读 BMI 会失败或结论不可信" >&2 ;;
+  "version 22"*) ;;
+  *) echo "⚠️ clang-tidy 是「$tidy_version」，与 mcpp 的 llvm@22.1.8 不一致 —— 读 BMI 会失败或结论不可信" >&2 ;;
 esac
 
 # compile_commands.json 缺了就**自己现场生成**，不指望前面正好跑过 `mcpp build`。

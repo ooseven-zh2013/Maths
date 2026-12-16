@@ -32,7 +32,7 @@ mcpp test            # 跑 tests/ 下的全部测试（自动发现，一文件�
 mcpp run simplify    # 构建并运行示例程序
 ```
 
-首次构建会自动准备工具链（当前固定 `llvm@20.1.7`，见 `mcpp.toml`）。
+首次构建会自动准备工具链（当前固定 `llvm@22.1.8`，见 `mcpp.toml`）。
 编译告警写在 `[build].cxxflags`：`-Wall -Wextra -Wpedantic -Wshadow`。
 
 作为依赖使用——在自己的 `mcpp.toml` 里加一行：

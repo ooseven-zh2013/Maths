@@ -20,4 +20,4 @@ cxxflags = ["-Wall", "-Wextra", "-Wpedantic", "-Wshadow"]
 compile_commands = "compile_commands.json"
 
 [toolchain]
-default = "llvm@20.1.7"
+default = "llvm@22.1.8"
