@@ -20,8 +20,7 @@ import :rational_multi;
 //
 // 平表、约化、乘法表那些逻辑逐字照搬 —— 那些与变量个数无关。
 //
-// **本版不做**：除法（高斯消元要移植一遍）、定义域、符号判定。
-// 三者在一元那边都有现成实现，搬过来是纯体力活，但得逐个验。
+// **本版不做**：定义域、符号判定（除法已通过 `dividedBy` 交叉相乘支持）。
 
 export namespace maths {
 
@@ -191,7 +190,63 @@ public:
                                                            multiplyFlats(denominator_, rhs.coefficients_)));
   }
 
-  // ==================== 求值 ====================  // ==================== 求值 ====================
+  // ==================== 求导 ====================
+
+  // 对基变量 variable 求（偏）导。逐层按 yᵢ² = fᵢ 做链式法则：
+  //     yᵢ′ = fᵢ′ / (2 yᵢ)
+  // 再对 N/D 用商法则 (N′D − N D′)/D²。relations 本身保持原样。
+  Result<MultiTowerExtension> derivative(const Variable &variable) const {
+    std::vector<MultiTowerExtension> generatorDerivatives;
+    generatorDerivatives.reserve(depth());
+    for (std::size_t index = 0; index < depth(); ++index) {
+      // relations_[index] 只用到更低的生成元，补零到全塔宽度后按已知 dy 求导
+      Flat padded(coefficients_.size(), MultiRationalFunction(Fraction(0, 1)));
+      for (std::size_t mask = 0; mask < relations_[index].size(); ++mask) {
+        padded[mask] = relations_[index][mask];
+      }
+      Result<MultiTowerExtension> radicandDerivative = derivativeFlat(padded, variable, generatorDerivatives);
+      if (radicandDerivative.isErr()) {
+        return std::unexpected(radicandDerivative.unwrapErr());
+      }
+      Flat twiceGenerator(coefficients_.size(), MultiRationalFunction(Fraction(0, 1)));
+      twiceGenerator[std::size_t(1) << index] = MultiRationalFunction(Fraction(2, 1));
+      const MultiTowerExtension divisor(relations_, std::move(twiceGenerator));
+      Result<MultiTowerExtension> generatorDerivative = radicandDerivative.unwrap().dividedBy(divisor);
+      if (generatorDerivative.isErr()) {
+        return std::unexpected(generatorDerivative.unwrapErr());
+      }
+      generatorDerivatives.push_back(generatorDerivative.unwrap());
+    }
+    const Result<MultiTowerExtension> numeratorPrime = derivativeFlat(coefficients_, variable, generatorDerivatives);
+    if (numeratorPrime.isErr()) {
+      return std::unexpected(numeratorPrime.unwrapErr());
+    }
+    const Result<MultiTowerExtension> denominatorPrime = derivativeFlat(denominator_, variable, generatorDerivatives);
+    if (denominatorPrime.isErr()) {
+      return std::unexpected(denominatorPrime.unwrapErr());
+    }
+    const MultiTowerExtension numeratorElement(relations_, coefficients_);
+    const MultiTowerExtension denominatorElement(relations_, denominator_);
+    const Result<MultiTowerExtension> left = numeratorPrime.unwrap() * denominatorElement;
+    if (left.isErr()) {
+      return std::unexpected(left.unwrapErr());
+    }
+    const Result<MultiTowerExtension> right = numeratorElement * denominatorPrime.unwrap();
+    if (right.isErr()) {
+      return std::unexpected(right.unwrapErr());
+    }
+    const Result<MultiTowerExtension> top = left.unwrap() - right.unwrap();
+    if (top.isErr()) {
+      return std::unexpected(top.unwrapErr());
+    }
+    const Result<MultiTowerExtension> bottom = denominatorElement * denominatorElement;
+    if (bottom.isErr()) {
+      return std::unexpected(bottom.unwrapErr());
+    }
+    return top.unwrap().dividedBy(bottom.unwrap());
+  }
+
+  // ==================== 求值 ====================
 
   // 逐层嵌套调 nthRoot。只支持**有理取值**的点 —— 与一元塔同源限制
   // （`MultiRationalFunction::evaluate` 收 `Scope`）。
@@ -274,6 +329,47 @@ private:
       flat[0] = MultiRationalFunction(Fraction(1, 1));
     }
     return flat;
+  }
+
+  // 平表 F = Σ c_mask · y^mask 对基变量的导数（已在 generatorDerivatives 里算好 yᵢ′）。
+  // 系数项逐项用 MultiRationalFunction::derivative，生成元项按乘积法则展开。
+  Result<MultiTowerExtension> derivativeFlat(const Flat &flat, const Variable &variable,
+                                             const std::vector<MultiTowerExtension> &generatorDerivatives) const {
+    Flat coefficientDerivatives(flat.size(), MultiRationalFunction(Fraction(0, 1)));
+    for (std::size_t mask = 0; mask < flat.size(); ++mask) {
+      if (flat[mask].isZero()) {
+        continue;
+      }
+      const Result<MultiRationalFunction> derived = flat[mask].derivative(variable);
+      if (derived.isErr()) {
+        return std::unexpected(derived.unwrapErr());
+      }
+      coefficientDerivatives[mask] = derived.unwrap();
+    }
+    MultiTowerExtension result(relations_, std::move(coefficientDerivatives));
+    for (std::size_t mask = 0; mask < flat.size(); ++mask) {
+      if (flat[mask].isZero()) {
+        continue;
+      }
+      for (std::size_t index = 0; index < generatorDerivatives.size(); ++index) {
+        if ((mask & (std::size_t(1) << index)) == 0) {
+          continue;
+        }
+        Flat monomial(flat.size(), MultiRationalFunction(Fraction(0, 1)));
+        monomial[mask ^ (std::size_t(1) << index)] = flat[mask];
+        const MultiTowerExtension rest(relations_, std::move(monomial));
+        const Result<MultiTowerExtension> term = rest * generatorDerivatives[index];
+        if (term.isErr()) {
+          return std::unexpected(term.unwrapErr());
+        }
+        const Result<MultiTowerExtension> sum = result + term.unwrap();
+        if (sum.isErr()) {
+          return std::unexpected(sum.unwrapErr());
+        }
+        result = sum.unwrap();
+      }
+    }
+    return Result<MultiTowerExtension>(std::move(result));
   }
 
   // 两个平表在同一层内相乘

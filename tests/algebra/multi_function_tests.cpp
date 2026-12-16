@@ -1,6 +1,7 @@
 #include "../check.hpp"
 
 #include <iostream>
+#include <limits>
 #include <set>
 #include <string>
 
@@ -137,6 +138,75 @@ int main() {
     CHECK_TRUE(MultiFunction::make(poly("x+y")).unwrap().latex() == std::string("x + y"));
     CHECK_TRUE(MultiFunction::make(poly("x+y"), atom("x", Relation::GreaterEqual)).unwrap().latex().find('x') !=
                std::string::npos);
+  }
+
+  // ---------- 求导：规则求导 + 定义域取交 ----------
+  {
+    const MultiFunction quotient = function("x", "y");
+    const Result<MultiFunction> derived = quotient.derivative(Variable("x"));
+    CHECK_OK(derived);
+    CHECK_TRUE(derived.unwrap().rule() == frac("1", "y"));
+    CHECK_TRUE(derived.unwrap().domain().atoms().size() == std::size_t(1));
+    CHECK_TRUE(derived.unwrap().at(point("x=3,y=4")).unwrap() == Fraction(1, 4));
+    CHECK_ERR(derived.unwrap().at(point("x=3,y=0")), MathsError::OutsideDomain);
+
+    const Result<MultiFunction> wrtY = quotient.derivative(Variable("y"));
+    CHECK_OK(wrtY);
+    CHECK_TRUE(wrtY.unwrap().rule() == frac("-x", "y^2"));
+    CHECK_TRUE(wrtY.unwrap().at(point("x=3,y=4")).unwrap() == Fraction(-3, 16));
+
+    // 原定义域与导数规则的天然定义域取交：x ≥ 0 不能丢
+    const MultiFunction restricted = function("x", "y").restrict(atom("x", Relation::GreaterEqual)).unwrap();
+    const Result<MultiFunction> restrictedDerived = restricted.derivative(Variable("x"));
+    CHECK_OK(restrictedDerived);
+    CHECK_TRUE(restrictedDerived.unwrap().domain().atoms().size() == std::size_t(2));
+    CHECK_TRUE(restrictedDerived.unwrap().at(point("x=2,y=1")).unwrap() == Fraction(1, 1));
+    CHECK_ERR(restrictedDerived.unwrap().at(point("x=-1,y=1")), MathsError::OutsideDomain);
+    CHECK_ERR(restrictedDerived.unwrap().at(point("x=1,y=0")), MathsError::OutsideDomain);
+
+    // 导数规则的天然定义域（(x+y)^2 != 0）与原定义域（x+y != 0）都并入
+    const Result<MultiFunction> reciprocalDerived = function("1", "x+y").derivative(Variable("x"));
+    CHECK_OK(reciprocalDerived);
+    CHECK_TRUE(reciprocalDerived.unwrap().rule() == frac("-1", "(x+y)^2"));
+    CHECK_TRUE(reciprocalDerived.unwrap().domain().atoms().size() == std::size_t(2));
+    CHECK_TRUE(reciprocalDerived.unwrap().at(point("x=1,y=1")).unwrap() == Fraction(-1, 4));
+    CHECK_ERR(reciprocalDerived.unwrap().at(point("x=-1,y=1")), MathsError::OutsideDomain);
+
+    // x/x 化简成 1，但 x ≠ 0 的约束在导数里也不能丢
+    const MultiFunction identity = function("x", "x");
+    const Result<MultiFunction> identityDerived = identity.derivative(Variable("x"));
+    CHECK_OK(identityDerived);
+    CHECK_TRUE(identityDerived.unwrap().rule().isZero());
+    CHECK_TRUE(!identityDerived.unwrap().isTotal());
+    CHECK_ERR(identityDerived.unwrap().at(point("x=0,y=1")), MathsError::OutsideDomain);
+    CHECK_TRUE(identityDerived.unwrap().at(point("x=3,y=1")).unwrap() == Fraction(0, 1));
+
+    // 常函数求导为零，但显式收窄的定义域保留
+    const MultiFunction constantFunction = MultiFunction::make(poly("3"), atom("x", Relation::GreaterEqual)).unwrap();
+    const Result<MultiFunction> constantDerived = constantFunction.derivative(Variable("x"));
+    CHECK_OK(constantDerived);
+    CHECK_TRUE(constantDerived.unwrap().rule().isZero());
+    CHECK_TRUE(!constantDerived.unwrap().isTotal());
+    CHECK_ERR(constantDerived.unwrap().at(point("x=-1,y=1")), MathsError::OutsideDomain);
+    CHECK_TRUE(constantDerived.unwrap().at(point("x=1,y=1")).unwrap() == Fraction(0, 1));
+
+    // 零函数与不含求导变量
+    const Result<MultiFunction> zeroDerived = MultiFunction().derivative(Variable("x"));
+    CHECK_OK(zeroDerived);
+    CHECK_TRUE(zeroDerived.unwrap().isZero());
+    CHECK_TRUE(zeroDerived.unwrap().isTotal());
+    const Result<MultiFunction> absentDerived = function("x", "y").derivative(Variable("z"));
+    CHECK_OK(absentDerived);
+    CHECK_TRUE(absentDerived.unwrap().isZero());
+    CHECK_TRUE(!absentDerived.unwrap().isTotal());
+  }
+
+  // ---------- 求导：错误传播 ----------
+  {
+    const unsigned long long huge = static_cast<unsigned long long>(std::numeric_limits<long long>::max()) + 1ULL;
+    const Polynomial hugePolynomial = Monomial(Fraction(1, 1), VarPowers{{Variable("x"), huge}});
+    const MultiFunction hugeFunction = MultiFunction::make(MultiRationalFunction(hugePolynomial)).unwrap();
+    CHECK_ERR(hugeFunction.derivative(Variable("x")), MathsError::NumericOverflow);
   }
 
   TEST_SUMMARY();

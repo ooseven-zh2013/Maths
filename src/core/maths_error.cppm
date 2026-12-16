@@ -43,7 +43,7 @@ enum class MathsError {
   // 绝对值里带根号（|√(x²+y²)-1|）：内层根号要走塔表示、外层绝对值要按
   // 区域分支，两种表示无法叠加。以前会被内部改写误报成 NestedRadical 或 InvalidExpression
   AbsoluteValueOverRadical,
-  // 求导：目前只有有理式与代数系数有理式实现了导数；根式 / 塔 / 分段等表示还没有
+  // 求导：目前有理式、代数系数有理式与多元塔实现了导数；根式 / 单变量塔 / 分段等还没有
   DerivativeNotSupported,
   NotAMonomial,
   NotAPolynomial,
@@ -107,7 +107,7 @@ inline std::string_view describe(MathsError error) {
   case MathsError::AbsoluteValueOverRadical:
     return "绝对值里不能再带根号（内层根号要走塔、外层绝对值要按区域分支，两种表示叠不起来）";
   case MathsError::DerivativeNotSupported:
-    return "这种表示暂时不支持求导（目前只支持有理式与代数系数有理式）";
+    return "这种表示暂时不支持求导（目前支持有理式、代数系数有理式与多元塔）";
   case MathsError::NotAMonomial:
     return "多项式无法化简为单项式";
   case MathsError::NotAPolynomial:

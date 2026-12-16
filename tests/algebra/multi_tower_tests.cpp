@@ -1,6 +1,7 @@
 #include "../check.hpp"
 
 #include <iostream>
+#include <limits>
 #include <set>
 #include <string>
 
@@ -137,6 +138,68 @@ int main() {
     const MultiTowerExtension root = rootOfSumSquares();
     CHECK_TRUE(root.latex().find("sqrt") != std::string::npos);
     CHECK_TRUE(rootOfNested().latex().find("sqrt") != std::string::npos);
+  }
+
+  // ---------- 求导：逐层链式法则 ----------
+  {
+    const MultiTowerExtension root = rootOfSumSquares();
+    const Result<MultiTowerExtension> dx = root.derivative(Variable("x"));
+    CHECK_OK(dx);
+    CHECK_TRUE(dx.unwrap().sameTower(root));
+    CHECK_TRUE(dx.unwrap() == parseMultiTowerExpression("x/\\sqrt{x^2+y^2}").unwrap());
+    CHECK_TRUE(valueAt(dx.unwrap(), 3, 4) == RealAlgebraicNumber(Fraction(3, 5)));
+    // 导数在 (0,0) 没有定义：分母 √(x²+y²) 为零 → ZeroDenominator
+    CHECK_ERR(dx.unwrap().evaluate(point(0, 0)), MathsError::ZeroDenominator);
+
+    const Result<MultiTowerExtension> dy = root.derivative(Variable("y"));
+    CHECK_OK(dy);
+    CHECK_TRUE(dy.unwrap() == parseMultiTowerExpression("y/\\sqrt{x^2+y^2}").unwrap());
+    CHECK_TRUE(valueAt(dy.unwrap(), 3, 4) == RealAlgebraicNumber(Fraction(4, 5)));
+
+    // 不含求导变量 → 零，仍是同一条塔
+    const Result<MultiTowerExtension> dz = root.derivative(Variable("z"));
+    CHECK_OK(dz);
+    CHECK_TRUE(dz.unwrap().isZero());
+    CHECK_TRUE(dz.unwrap().sameTower(root));
+    CHECK_TRUE(dz.unwrap().evaluate(point(3, 4)).unwrap() == RealAlgebraicNumber(Fraction(0, 1)));
+  }
+
+  // 深度 2：√(1+√(x²+y²)) 的导数要逐层穿过 y₁ 与 y₂
+  {
+    const MultiTowerExtension nested = rootOfNested();
+    const Result<MultiTowerExtension> dx = nested.derivative(Variable("x"));
+    CHECK_OK(dx);
+    CHECK_TRUE(dx.unwrap().sameTower(nested));
+    // 在 (3,4)：x / (2 √(x²+y²) √(1+√(x²+y²))) = 3/(10√6) = √(3/200)
+    CHECK_TRUE(dx.unwrap().evaluate(point(3, 4)).unwrap() ==
+               RealAlgebraicNumber::nthRootOf(Fraction(3, 200), 2).unwrap());
+  }
+
+  // 深度 0：ℚ(x,y) 里的元素
+  {
+    const MultiTowerExtension rational = MultiTowerExtension::rational(mrf("x^2")).unwrap();
+    const Result<MultiTowerExtension> dx = rational.derivative(Variable("x"));
+    CHECK_OK(dx);
+    CHECK_TRUE(dx.unwrap().depth() == std::size_t(0));
+    CHECK_TRUE(dx.unwrap() == MultiTowerExtension::rational(mrf("2*x")).unwrap());
+
+    const Result<MultiTowerExtension> constant =
+        MultiTowerExtension::rational(mrf("3")).unwrap().derivative(Variable("x"));
+    CHECK_OK(constant);
+    CHECK_TRUE(constant.unwrap().isZero());
+    CHECK_TRUE(constant.unwrap() == MultiTowerExtension::rational(mrf("0")).unwrap());
+
+    const Result<MultiTowerExtension> zero = MultiTowerExtension::rational(mrf("0")).unwrap().derivative(Variable("x"));
+    CHECK_OK(zero);
+    CHECK_TRUE(zero.unwrap().isZero());
+  }
+
+  // ---------- 求导：错误传播 ----------
+  {
+    const unsigned long long huge = static_cast<unsigned long long>(std::numeric_limits<long long>::max()) + 1ULL;
+    const Polynomial hugePolynomial = Monomial(Fraction(1, 1), VarPowers{{Variable("x"), huge}});
+    const MultiTowerExtension hugeTower = MultiTowerExtension::rational(MultiRationalFunction(hugePolynomial)).unwrap();
+    CHECK_ERR(hugeTower.derivative(Variable("x")), MathsError::NumericOverflow);
   }
 
   TEST_SUMMARY();

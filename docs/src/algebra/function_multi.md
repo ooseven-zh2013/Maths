@@ -68,6 +68,28 @@ product.at(point("x=2,y=4")).unwrap();              // 1/2
 
 除数为零函数时报 `ZeroDenominator`。
 
+## 求导
+
+```cpp
+Result<MultiFunction> derivative(const Variable &variable) const;
+```
+
+- 规则交给 `MultiRationalFunction::derivative` 求偏导
+- 定义域与原定义域**取交**：原有限制不丢，导数规则的天然定义域（含求导新约掉的
+  变量约束）也并入；例如 `x/y` 对 `x` 求导后 `y ≠ 0` 仍在，`x/x` 化简出的
+  `x ≠ 0` 在导数里也不会消失
+- `at(point)` / `atAll(points)` 语义不变：导数定义域外的点仍报 `OutsideDomain`
+- 规则求导的错误（如 `NumericOverflow`）原样返回
+
+```cpp
+const MultiFunction f = function("x", "y");
+const MultiFunction dx = f.derivative(Variable("x")).unwrap();
+dx.rule();                                  // 1/y
+dx.domain().atoms();                        // y ≠ 0
+dx.at(point("x=3,y=4")).unwrap();           // 1/4
+dx.at(point("x=3,y=0")).isErr();            // OutsideDomain
+```
+
 ## 渲染
 
 `str()` / `latex()` 输出规则；定义域不平凡时在后面缀上 ` , ` / ` ,\quad ` 与

@@ -48,6 +48,7 @@
 | 查询 | `numerator()`、`denominator()`、`discardedVariables()`、`variables()`、`isZero()`、`isOne()`、`isPolynomial()` |
 | 算术 | `+` / `-` / 一元 `-`（返回 `MultiRationalFunction`）、`*` / `/`（返回 `Result`）、`+=` / `-=` |
 | 判等 | `operator==`：交叉相乘 `P₁Q₂ == P₂Q₁`（零单独短路） |
+| 求导 | `derivative(Variable)` → `Result<MultiRationalFunction>`；商法则 `(P′Q − PQ′)/Q²` |
 | 求值 | `evaluate(Scope)` → `Result<Fraction>`；有理点，分母为零 → `ZeroDenominator` |
 | 输出 | `str()`（终端）、`latex()`（`\frac{...}{...}`） |
 
@@ -57,6 +58,28 @@
 `isPolynomial()` 表示**分母不含变量**（例如 `1/2` 的分母是常数 2）—— 这不等价于
 「分母为 1」。渲染是否省略分式线看的是分母是否**恰为 1**；像 `make(x + y, 2)`
 这种分母是非 1 常数的式子仍会输出 `\frac{x + y}{2}`。
+
+## 求导
+
+`derivative(variable)` 对变量求（偏）导，系数视为常数：
+
+    P/Q  →  (P′Q − P Q′) / Q²
+
+- 分子、分母都用 `Polynomial::derivative` 求偏导；结果走 `make`（只约公共单项式、
+  分母符号归一，不做完整 GCD）
+- 原式的 `discardedVariables()` 全部保留——原式没定义的点，导函数同样没定义；
+  求导结果的 `make` 若新约掉变量也会并入（所以 `discardedVariables()` 只增不减）
+- 分子为零、或分子分母都不含 `variable` 时直接返回零（分母为 1），仍保留原有的
+  `discardedVariables()`
+- 多项式乘法 / 求导溢出（`NumericOverflow`）等错误原样向上返回
+- `isPolynomial()` 与渲染规则不变：分母是常数仍保留分式线（如 `\frac{6x^2}{4}`）
+
+```cpp
+frac("x", "y").derivative(Variable("x")).unwrap();   // == 1/y
+frac("x", "y").derivative(Variable("y")).unwrap();   // == -x/y^2
+frac("x^2*y", "x*y^2")                                 // 化简成 x/y，discarded = {x, y}
+    .derivative(Variable("x")).unwrap();               // == 1/y，discarded 仍为 {x, y}
+```
 
 ## 求值只收有理点
 
