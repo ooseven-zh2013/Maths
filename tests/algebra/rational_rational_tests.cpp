@@ -213,15 +213,78 @@ int main() {
     }
   }
 
-  // 15. 分子不整除分母时不报 —— 这需要真正的 GCD，不在本方法的范围
+  // 15. 一元 GCD：两方向都不整除时约掉一般多项式公因子
   {
-    // (x^2 - 1) / (x^3 - 1) = (x + 1) / (x^2 + x + 1)，但要先求出公因式 x - 1
+    // (x^2 - 1) / (x^3 - 1) = (x + 1) / (x^2 + x + 1)，公因式 x - 1
     const Polynomial x2 = (Polynomial(x1) * Polynomial(x1)).unwrap();
     const Polynomial x3 = (x2 * Polynomial(x1)).unwrap();
     const Polynomial numerator = x2 - Polynomial(one1);
     const Polynomial denominator = x3 - Polynomial(one1);
     const RationalFunction r = RationalFunction::make(numerator, denominator).unwrap();
+    const std::optional<RationalFunction::ReducedForm> reduced = r.tryReduce();
+    CHECK_TRUE(reduced.has_value());
+    if (reduced) {
+      CHECK_EQ(reduced->value.str(), std::string("(x + 1) / (x^2 + x + 1)"));
+      CHECK_EQ(reduced->cancelled.str(), std::string("x - 1"));
+    }
+  }
+
+  // 15b. (x^3 - 1) / (x^2 - 1) = (x^2 + x + 1) / (x + 1)，公因式 x - 1
+  {
+    const RationalFunction r = parseExpression("(x^3 - 1)/(x^2 - 1)").unwrap();
+    const std::optional<RationalFunction::ReducedForm> reduced = r.tryReduce();
+    CHECK_TRUE(reduced.has_value());
+    if (reduced) {
+      CHECK_EQ(reduced->value.str(), std::string("(x^2 + x + 1) / (x + 1)"));
+      CHECK_EQ(reduced->cancelled.str(), std::string("x - 1"));
+    }
+  }
+
+  // 15c. 公因式首一化：(2x^2 + 6x + 4) / (2x^2 + 3x + 1) = (2x + 4)/(2x + 1)，
+  //      原公共因子 2x + 2 首一化为 x + 1（非零条件等价）
+  {
+    const RationalFunction r = parseExpression("(2*x^2 + 6*x + 4)/(2*x^2 + 3*x + 1)").unwrap();
+    const std::optional<RationalFunction::ReducedForm> reduced = r.tryReduce();
+    CHECK_TRUE(reduced.has_value());
+    if (reduced) {
+      CHECK_EQ(reduced->value.str(), std::string("(2 x + 4) / (2 x + 1)"));
+      CHECK_EQ(reduced->cancelled.str(), std::string("x + 1"));
+    }
+  }
+
+  // 15d. 高次公因式：(x^2 - 1)(x - 2) / ((x^2 - 1)(x - 3)) = (x - 2)/(x - 3)
+  {
+    const RationalFunction r = parseExpression("((x^2 - 1)*(x - 2))/((x^2 - 1)*(x - 3))").unwrap();
+    const std::optional<RationalFunction::ReducedForm> reduced = r.tryReduce();
+    CHECK_TRUE(reduced.has_value());
+    if (reduced) {
+      CHECK_EQ(reduced->value.str(), std::string("(x - 2) / (x - 3)"));
+      CHECK_EQ(reduced->cancelled.str(), std::string("x^2 - 1"));
+    }
+  }
+
+  // 15e. 互素的一元分式不报
+  {
+    const RationalFunction r = parseExpression("(x + 1)/(x + 2)").unwrap();
     CHECK_TRUE(!r.tryReduce().has_value());
+  }
+
+  // 15f. 多元不做 GCD：共享 (x - y) 但两方向都不整除，保持原行为不报
+  {
+    const RationalFunction r = parseExpression("((x - y)*(x + 2*y))/((x - y)*(x + 3*y))").unwrap();
+    CHECK_TRUE(r.variables().size() == 2ULL);
+    CHECK_TRUE(!r.tryReduce().has_value());
+  }
+
+  // 15g. 多元原本的单向整除行为保留：(x^2 - y^2)/(x - y) = x + y
+  {
+    const RationalFunction r = parseExpression("(x^2 - y^2)/(x - y)").unwrap();
+    const std::optional<RationalFunction::ReducedForm> reduced = r.tryReduce();
+    CHECK_TRUE(reduced.has_value());
+    if (reduced) {
+      CHECK_EQ(reduced->value.str(), std::string("x + y"));
+      CHECK_EQ(reduced->cancelled.str(), std::string("x - y"));
+    }
   }
 
   // 16. 分子是常数时不报 —— 那只是把 1/Q 换个写法，不是化简
@@ -234,6 +297,21 @@ int main() {
   {
     const RationalFunction r = RationalFunction::make(Polynomial(), Polynomial(x1)).unwrap();
     CHECK_TRUE(!r.tryReduce().has_value());
+  }
+
+  // 17b. 常数、分母为常数、零分母边界
+  {
+    const RationalFunction constant(Fraction(3, 4));
+    CHECK_TRUE(!constant.tryReduce().has_value());
+
+    const RationalFunction polynomial(x1);
+    CHECK_TRUE(!polynomial.tryReduce().has_value());
+
+    const RationalFunction nonUnitConstantDenominator =
+        RationalFunction::make(Polynomial(x1), Polynomial(Monomial(Fraction(2, 1)))).unwrap();
+    CHECK_TRUE(!nonUnitConstantDenominator.tryReduce().has_value());
+
+    CHECK_ERR(RationalFunction::make(Polynomial(x1), Polynomial()), MathsError::ZeroDenominator);
   }
 
   // ==================== 化为多项式（长除法） ====================

@@ -10,7 +10,7 @@ export namespace maths {
 
 // 分式（有理函数）：两个多项式之比 P/Q，Q 恒不为零多项式。系数类型由模板参数决定。
 //
-// 化简策略：只做能保证正确的部分，不做多项式因式分解。
+// 化简策略 simplify() 只做能保证正确的部分，不做多项式因式分解。
 //   L1 数值内容约分 —— 分子分母所有系数的 gcd。常数非零恒成立，因此无任何副作用。
 //                       只有有理系数才谈得上「内容」，别的系数类型直接跳过（见 simplify）。
 //   L2 单项式公因子约分 —— 变量指数逐项取 min 后同时除掉，如 6x^2y / 4xy^2 → 3x / 2y。
@@ -20,8 +20,11 @@ export namespace maths {
 // 这一信息。被丢掉的约束记录在 discardedConstraints() 里，语义是
 // 「以上化简在该变量非零的前提下成立」。若变量取值可能为 0，调用方应先检查它。
 //
-// 刻意不做多项式 GCD：多元 GCD 实现复杂，且辗转相除存在系数爆炸风险，
-// 收益不足以抵消成本。需要判断两个分式是否相等时，用交叉相乘即可绕开 GCD。
+// simplify() 刻意不做多项式 GCD（保持既有化简语义与幂等性），
+// 一般多项式公因子由派生视图 tryReduce() 处理：一元（变量数 ≤1）用 Euclidean
+// 辗转相除求出首一 gcd，把「被约掉的多项式因子 ≠ 0」随 ReducedForm::cancelled
+// 交给调用方，不塞进 discardedConstraints()。多元仍不做 GCD（见 tryReduce）。
+// 判等始终用交叉相乘，不依赖任何 GCD。
 
 namespace detail {
 
@@ -101,6 +104,64 @@ inline VarPowers intersectVariables(const VarPowers &lhs, const VarPowers &rhs) 
     }
   }
   return result;
+}
+
+// 把多项式归一为首一（首项系数化为 1）；零多项式返回 nullopt
+template <class Coefficient>
+inline std::optional<PolynomialOf<Coefficient>> makeMonic(const PolynomialOf<Coefficient> &polynomial) {
+  const std::optional<MonomialOf<Coefficient>> leading = leadingMonomial(polynomial);
+  if (!leading) {
+    return std::nullopt;
+  }
+  const Coefficient &leadingCoefficient = leading->getCoefficient();
+  if (detail::isZeroCoefficient(leadingCoefficient)) {
+    return std::nullopt;
+  }
+  if (leadingCoefficient == detail::coefficientOne<Coefficient>()) {
+    return polynomial;
+  }
+  PolynomialOf<Coefficient> result;
+  for (const auto &entry : polynomial.getTerms()) {
+    const Result<Coefficient> scaled = entry.second / leadingCoefficient;
+    if (scaled.isErr()) {
+      return std::nullopt;
+    }
+    result.addTerm(entry.first, scaled.unwrap());
+  }
+  return result;
+}
+
+// 一元多项式的首一最大公因式（Euclidean 算法）。
+// 只用于真正的一元情形：Q[x] 是欧几里得整环，反复带余除法必终止；
+// 每步把余式首一化，避免中间系数无谓膨胀。多元环不是欧几里得环，不在这里处理。
+// 任何一步除法失败或输入为零都返回 nullopt，由调用方退回「不约分」。
+template <class Coefficient>
+inline std::optional<PolynomialOf<Coefficient>> univariateGcd(const PolynomialOf<Coefficient> &lhs,
+                                                              const PolynomialOf<Coefficient> &rhs) {
+  const std::optional<PolynomialOf<Coefficient>> monicLhs = makeMonic(lhs);
+  const std::optional<PolynomialOf<Coefficient>> monicRhs = makeMonic(rhs);
+  if (!monicLhs || !monicRhs) {
+    return std::nullopt;
+  }
+  PolynomialOf<Coefficient> a = *monicLhs;
+  PolynomialOf<Coefficient> b = *monicRhs;
+  while (!b.isZero()) {
+    const Result<PolynomialDivisionOf<Coefficient>> division = divideWithRemainder(a, b);
+    if (division.isErr()) {
+      return std::nullopt;
+    }
+    a = std::move(b);
+    const PolynomialOf<Coefficient> &remainder = division.unwrap().remainder;
+    if (remainder.isZero()) {
+      break;
+    }
+    const std::optional<PolynomialOf<Coefficient>> next = makeMonic(remainder);
+    if (!next) {
+      return std::nullopt;
+    }
+    b = *next;
+  }
+  return makeMonic(a);
 }
 
 } // namespace detail
@@ -308,23 +369,24 @@ public:
     return division.unwrap().quotient;
   }
 
-  // ==================== 约分（长除法） ====================
+  // ==================== 约分（长除 + 一元 GCD） ====================
   //
-  // 长除一方向能整除，就给出一个**更简单的等价形式**。两个方向是同一件事：
+  // 先做两个方向的长除，任一方向能整除，就给出一个**更简单的等价形式**：
   //   · 分母整除分子（P = m·Q）⇒ P/Q = m        —— 结果分母化成 1，即多项式
   //   · 分子整除分母（Q = m·P）⇒ P/Q = 1/m
-  // 所以对外只有这一个入口，不区分「可化为多项式」和「可约分」——
+  // 这两个方向保持原有行为，不区分「可化为多项式」和「可约分」——
   // 那只是 `value` 的分母恰好是不是 1 而已。
+  //
+  // 两方向都不整除时，若整个分式真正一元（变量数 ≤1），再用 Euclidean 辗转相除
+  // 求 P、Q 的首一 gcd g；g 非常数时约掉它：value = (P/g)/(Q/g)，cancelled = g。
+  // 例如 (x^3-1)/(x^2-1) → (x^2+x+1)/(x+1)，cancelled = x-1。
+  // 多元不做 GCD（保持原行为）：多元环不是欧几里得环，且 groebner.cppm 的
+  // polynomialGcd 依赖 Buchberger + 启发式补生成元，测试里也标注了多因子判不出的限制；
+  // 不值得为多元约分引入耦合与不确定性。
   //
   // ⚠️ 这是**派生视图**，与 toPolynomial 同一套路：const、不改动 *this。
   // 因此不需要动 `discardedConstraints`：原式的分母还在，定义域照旧从它取，
   // 约掉 `cancelled` 带来的额外条件（cancelled ≠ 0）随返回值交给调用方。
-  //
-  // 为什么不做多项式 GCD：见文件头（多元 GCD 复杂、辗转相除会系数爆炸）。
-  // 单次长除没有迭代、没有中间系数膨胀，所以能安全地做。
-  //
-  // 覆盖范围：仅当**一方整除另一方**。`(x^2-1)/(x^3-1)` 余 x-1，这里返回 nullopt
-  // —— 那需要反复长除（Euclid GCD），不在本方法范围内。
 
   struct ReducedForm {
     RationalFunctionOf value; // 等价形式；分母为 1 时就是多项式
@@ -350,19 +412,44 @@ public:
     }
 
     // 方向二：Q ÷ P 整除 ⇒ P/Q = 1/商。P 为常数时只是在把 1/Q 换个写法，不是化简
-    if (const std::optional<MonomialType> numeratorLead = leadingMonomial(numerator);
-        !numeratorLead || numeratorLead->isConstant()) {
+    const std::optional<MonomialType> numeratorLead = leadingMonomial(numerator);
+    if (!numeratorLead || numeratorLead->isConstant()) {
       return std::nullopt;
     }
     const Result<PolynomialDivisionOf<Coefficient>> backward = divideWithRemainder(denominator, numerator);
-    if (backward.isErr() || !backward.unwrap().remainder.isZero() || backward.unwrap().quotient.isZero()) {
+    if (backward.isOk() && backward.unwrap().remainder.isZero() && !backward.unwrap().quotient.isZero()) {
+      RationalFunctionOf value;
+      value.numerator = PolynomialType(MonomialType(detail::coefficientOne<Coefficient>()));
+      value.denominator = backward.unwrap().quotient;
+      value.simplify();
+      return ReducedForm{std::move(value), numerator};
+    }
+
+    // 方向三：两方向都不整除时，一元情形用 GCD 约掉一般多项式公因子。
+    // 多元保持原行为（直接不报），不冒误约的风险。
+    if (variables().size() > 1) {
       return std::nullopt;
     }
-    RationalFunctionOf value;
-    value.numerator = PolynomialType(MonomialType(detail::coefficientOne<Coefficient>()));
-    value.denominator = backward.unwrap().quotient;
-    value.simplify();
-    return ReducedForm{std::move(value), numerator};
+    const std::optional<PolynomialType> commonPolynomial = detail::univariateGcd(numerator, denominator);
+    if (!commonPolynomial) {
+      return std::nullopt;
+    }
+    const std::optional<MonomialType> commonLead = leadingMonomial(*commonPolynomial);
+    if (!commonLead || commonLead->isConstant()) {
+      return std::nullopt; // 公因式为常数，无可约
+    }
+    const PolynomialType common = *commonPolynomial;
+    const Result<PolynomialDivisionOf<Coefficient>> numeratorDivision = divideWithRemainder(numerator, common);
+    if (numeratorDivision.isErr() || !numeratorDivision.unwrap().remainder.isZero()) {
+      return std::nullopt;
+    }
+    const Result<PolynomialDivisionOf<Coefficient>> denominatorDivision = divideWithRemainder(denominator, common);
+    if (denominatorDivision.isErr() || !denominatorDivision.unwrap().remainder.isZero()) {
+      return std::nullopt;
+    }
+    const RationalFunctionOf value =
+        fromParts(numeratorDivision.unwrap().quotient, denominatorDivision.unwrap().quotient);
+    return ReducedForm{value, common};
   }
 
   // ==================== 输出 ====================

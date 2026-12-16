@@ -20,7 +20,7 @@
 | 判等 | `operator==` —— **交叉相乘**，不依赖化简 |
 | 求导 | `derivative(variable) -> Result<RationalFunction>` |
 | 代入 | `substitute(scope) -> Result<RationalFunction>`、`evaluate(scope) -> Result<Fraction>` |
-| 归约 | `toPolynomial() -> Result<Polynomial>` |
+| 归约 | `toPolynomial() -> Result<Polynomial>`、`tryReduce() -> std::optional<ReducedForm>` |
 | 输出 | `str()`、`latex()` |
 
 `make` 在分母为零多项式时返回 `ZeroDenominator`。
@@ -57,10 +57,14 @@ L3 取首项必须用 `leadingMonomial`（字典序），**不能用 `getTerms()
 | 不做 | 原因 |
 | --- | --- |
 | 多项式因式分解 | 多元复杂、系数爆炸 |
-| 多项式 GCD | 同上；判等已用交叉相乘绕开 |
+| `simplify()` 里的多项式 GCD | 保持 `simplify()` 的幂等语义与 `discardedConstraints` 设计；一般公因式改由派生视图 `tryReduce()` 处理 |
+| 多元多项式 GCD | 多元环不是欧几里得环；`groebner.cppm` 的 `polynomialGcd` 依赖 Buchberger + 启发式补生成元，有已知限制，不复用 |
 
-**不做因式分解，所以 `(x^2-1)/(x-1)` 靠 L1/L2 约不掉。** 分子 `x^2 - 1` 的公共变量因子为空
+**`simplify()` 不做因式分解，所以 `(x^2-1)/(x-1)` 靠 L1/L2 约不掉。** 分子 `x^2 - 1` 的公共变量因子为空
 （常数项不含 x），分母也是，L2 无从下手。
+
+需要更简的等价形式时显式调用 `tryReduce()`：一元（变量数 ≤1）会用 Euclidean 辗转相除
+求出并约掉公因式，同时把「被约掉的多项式因子 ≠ 0」作为 `cancelled` 返回（见下文约分一节）。
 
 ## 约分的代价：定义域
 
@@ -82,7 +86,7 @@ L1 和 L3 不产生任何约束。
 `operator==` 内部用**交叉相乘**：`a/b == c/d ⟺ a·d == c·b`。
 
 即使两个分式写法不同、靠 L1/L2 约不到一起，判等依然正确 ——
-这正是「不做多项式 GCD 却语义仍然可靠」的原因。
+这正是判等不依赖 GCD 的原因：即使多元分式没有约成最简形式，语义仍然可靠。
 
 ## 求导
 
@@ -149,6 +153,56 @@ Result<Polynomial> toPolynomial() const;
 分母零点一般求不出（= 解方程），所以不像 L2 那样能给出精确的 `discardedConstraints`。
 务实做法是调用方自行补上「原式要求 ⟨分母⟩ ≠ 0」——
 `apps/simplify` 就是这么做的（分母是常数时不补，因为常数恒非零）。
+
+## 约分：`tryReduce()`
+
+```cpp
+struct ReducedForm {
+  RationalFunction value; // 更简单的等价形式
+  Polynomial cancelled;   // 被约掉的因子；等价性要求 cancelled ≠ 0
+};
+std::optional<ReducedForm> tryReduce() const;
+```
+
+`tryReduce()` 是 **const 派生视图**，不改动原式，也不动原式的 `discardedConstraints`。
+它按以下顺序尝试，成功即返回；没有可约内容时返回 `std::nullopt`：
+
+1. **分母整除分子**：`P ÷ Q` 余式为 0 ⇒ `P/Q = 商`，`cancelled = Q`。
+2. **分子整除分母**：`Q ÷ P` 余式为 0 ⇒ `P/Q = 1/商`，`cancelled = P`。
+3. **一元多项式 GCD**：变量数 ≤1 且前两方向都不整除时，用 Euclidean 辗转相除求首一
+   `g = gcd(P, Q)`；`g` 非常数时返回 `P/g` 与 `Q/g` 之比，`cancelled = g`。
+
+```cpp
+// (x^2 - 1)/(x - 1)
+//   value = x + 1, cancelled = x - 1
+
+// (x^3 - 1)/(x^2 - 1)
+//   value = (x^2 + x + 1)/(x + 1), cancelled = x - 1
+
+// (x^2 - 16)/(x^4 - 16x^2)
+//   value = 1/x^2, cancelled = x^2 - 16
+```
+
+### `cancelled` 与定义域
+
+`cancelled` 一定取**首一形式**（首项系数为 1），例如公共因子 `2x + 2` 会报成 `x + 1`；
+二者非零条件等价。调用方要还原原式定义域，需同时补上：
+
+- `cancelled ≠ 0`（被约掉的多项式因子非零）；
+- 化简时 L2 丢掉的变量非零条件 `discardedConstraints()`（如有）。
+
+`cancelled` 不塞进 `discardedConstraints()`：后者的类型是 `std::set<Variable>`，只能表达
+「某个变量 ≠ 0」，表达不了一般多项式因子；只有系数非零的常数因子无需补条件。
+`apps/simplify` 把两者合并成「原式要求 `cancelled ≠ 0`（且已丢变量 ≠ 0）」。
+
+### 边界与限制
+
+- **分母为常数**：结果本来就是多项式，返回 `nullopt`，不重复抄写原式。
+- **分子为零或为常数**：返回 `nullopt`（除非方向一已能整除）。
+- **互素或只有一个常数公因子**：返回 `nullopt`。
+- **多元分式（变量数 >1）**：只保留前两个方向的长除行为，不做 GCD 约分，
+  避免在多元环上误约；例如 `(x-y)(x+2y) / ((x-y)(x+3y))` 保持原式不报。
+- 零分母无法通过 `make` 构造（返回 `ZeroDenominator`）。
 
 ## 代入与求值
 
