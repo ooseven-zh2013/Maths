@@ -16,6 +16,8 @@ main  = "apps/simplify/main.cpp"
 [build]
 sources  = ["src/**/*.cppm"]
 cxxflags = ["-Wall", "-Wextra", "-Wpedantic", "-Wshadow"]
+# 最新 mcpp 默认不再往仓库根写 DB，这里显式要一份（clangd 与 run-tidy.sh 读根目录）
+compile_commands = "compile_commands.json"
 
 [toolchain]
 default = "llvm@20.1.7"

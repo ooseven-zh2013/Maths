@@ -85,13 +85,13 @@ if [ ! -s compile_commands.json ]; then
     else
       echo "  → 命令退出码 0，但当前目录下没有非空的 compile_commands.json" >&2
     fi
-    echo "装 mcpp：pip install mcpp-bin==2026.10.24.1（版本别让它飘，同 .github/workflows/ci.yml）" >&2
+    echo "装 mcpp：pip install mcpp-bin==2026.12.13.2（版本别让它飘，同 .github/workflows/ci.yml）" >&2
     echo "mcpp 不在 PATH 时：export MCPP=/绝对/路径/mcpp（git-bash 要给 E:/... 正斜杠路径）" >&2
     exit 1
   fi
   # 条数用 Python 数（别用 grep -c，见下面「为什么用 Python 解析 JSON」）。
-  # ⚠️ 这个数字要能被一眼看懂：完整 `mcpp build` 是 66 条，
-  #   `--configure-only` 只有 65 —— 少的那条是 bin 目标，见下面的覆盖面校验。
+  # ⚠️ 条数随 mcpp 版本变：2026.12.13.2 是 67 条（src/apps + tests + std.ixx），
+  #   真正要检查的清单由下面按 expected 过滤。
   entries=$("$PYTHON" -c 'import json
 with open("compile_commands.json", encoding="utf-8") as handle:
     print(len(json.load(handle)))' 2>/dev/null || echo "?")
@@ -101,12 +101,10 @@ fi
 # ---- 覆盖面校验：DB 里必须包含仓库里**每一个该检查的源文件** ----
 #
 # ⚠️ 为什么必须有（这是兜底路径的兜底，别删）：
-#   `mcpp build --configure-only` 生成的 DB **不含 bin 目标** —— 实测 65 条，
-#   而完整 `mcpp build` 是 66 条，少的正是 mcpp.toml 里
-#   `[targets.simplify] kind = "bin", main = "apps/simplify/main.cpp"` 那一条。
-#   而 CI 的 tidy job 跑的是**无 filter 全量**：一旦走到自愈路径，这个文件就
-#   **静默不检查、脚本照样 exit 0** —— 正是本文件反复强调的
-#   「拿没检查当检查通过」，只是缩小了一号。兜底路径有洞也是洞。
+#   老版本 mcpp 的 `--configure-only` 生成的 DB 不含 bin 目标（实测 65 vs 66）；
+#   新版（2026.12.13.2）虽然补齐了，但一旦 DB 少了任何一个该查的文件，
+#   就会**静默不检查、脚本照样 exit 0** —— 正是本文件反复强调的
+#   「拿没检查当检查通过」。兜底路径有洞也是洞。
 #   顺带兜住另一个场景：**新增了 .cppm 却没重建**，DB 过期 —— 那时也该报错，
 #   而不是悄悄少查一个文件。
 #
@@ -169,8 +167,13 @@ fi
 # 结果是「静默地一个文件都没查到」。另外这文件是 CRLF 的，忘了 strip 回车
 # 会让每个文件名后面挂个看不见的字符 —— 同样表现为「查到 0 个文件」。
 # CI 的 format job 已经在用 pip 版 clang-format，所以 Python 在 CI 上一定有。
+# ⚠️ mcpp 2026.12.13.2 起，DB 里除了 src/apps 还会带上 tests 与工具链的 std.ixx。
+# 只保留仓库里该检查的 src + apps（与上面的 expected 同一份清单）：
+#   · tests 以前就不在 tidy 范围里（35 个文件，全量会顶到 CI 超时）
+#   · std.ixx 在 MSVC 安装目录里，clang-tidy 不该去查它
 files=$("$PYTHON" -c '
-import json
+import json, os, sys
+tracked = {line.strip() for line in sys.argv[1].splitlines() if line.strip()}
 with open("compile_commands.json", encoding="utf-8") as handle:
     entries = json.load(handle)
 for entry in entries:
@@ -178,9 +181,17 @@ for entry in entries:
     if not name:
         arguments = entry.get("arguments") or []
         name = arguments[0] if arguments else None
-    if name:
-        print(name.replace(chr(92), "/").strip())
-' | sort -u)
+    if not name:
+        continue
+    if tracked:
+        try:
+            relative = os.path.relpath(name, os.getcwd()).replace(chr(92), "/")
+        except ValueError:
+            continue  # 别的盘符（比如 C: 上的 MSVC std.ixx），肯定不在仓库里
+        if relative not in tracked:
+            continue
+    print(name.replace(chr(92), "/").strip())
+' "$expected" | sort -u)
 
 if [ -n "$FILTER" ]; then
   files=$(echo "$files" | grep -- "$FILTER" || true)
