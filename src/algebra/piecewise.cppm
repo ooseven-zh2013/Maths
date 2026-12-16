@@ -11,9 +11,35 @@ import :rational;
 import :scope;
 import :constraint;
 import :radical;
+import :tower;
 import :function;
 
 export namespace maths {
+
+namespace piecewise_detail {
+
+// 集合的内部：去掉所有端点与孤立点（把闭端点打开、丢掉退化区间）。
+// 导数只在分支定义域的内部定义 —— 分支边界（如 |x| 的 x = 0）上未必可导。
+inline Result<RealSet> openInterior(const RealSet &set) {
+  std::vector<Interval> intervals;
+  for (const Interval &interval : set.intervals()) {
+    if (interval.isDegenerate()) {
+      continue; // 孤立点没有内部
+    }
+    Bound lower = interval.lower;
+    Bound upper = interval.upper;
+    if (!lower.isInfinite()) {
+      lower = Bound::finite(lower.value(), false);
+    }
+    if (!upper.isInfinite()) {
+      upper = Bound::finite(upper.value(), false);
+    }
+    intervals.push_back(Interval{lower, upper});
+  }
+  return RealSet::make(std::move(intervals));
+}
+
+} // namespace piecewise_detail
 
 // 分段函数：**有限个分支**的并，每个分支就是一个 `RealFunction`。
 //
@@ -141,6 +167,86 @@ public:
       narrowed.push_back(clipped.unwrap());
     }
     return make(std::move(narrowed));
+  }
+
+  // ==================== 求导 ====================
+  //
+  // 逐支对规则求导，定义域取分支定义域的内部（去掉端点与孤立点）：
+  // 分支边界上函数可能根本不可导（典型是 |x| 在 x = 0），不能把边界点算进来。
+  // 导数规则的天然定义域（分母零点、被开方数 ≥ 0）再与内部取交。
+  // 自变量不符、或所有分支都只剩孤立点（处处不可导）时明确报 DerivativeNotSupported。
+  Result<PiecewiseFunction> derivative(const Variable &variable) const {
+    if (!(variable == variable_)) {
+      return Result<PiecewiseFunction>::err(MathsError::DerivativeNotSupported);
+    }
+    std::vector<RealFunction> derivedBranches;
+    for (const RealFunction &branchFunction : cases_) {
+      const Result<RealSet> interior = piecewise_detail::openInterior(branchFunction.domain());
+      if (interior.isErr()) {
+        return std::unexpected(interior.unwrapErr());
+      }
+      if (interior.unwrap().isEmpty()) {
+        continue; // 孤立点 / 退化成点的分支上没有导数
+      }
+      const Result<FunctionRule> derivativeRule = [&]() -> Result<FunctionRule> {
+        if (branchFunction.rule().holdsTower()) {
+          const Result<TowerExtension> derived = branchFunction.rule().asTower().derivative(variable);
+          if (derived.isErr()) {
+            return std::unexpected(derived.unwrapErr());
+          }
+          return Result<FunctionRule>(FunctionRule::towerOf(derived.unwrap()));
+        }
+        const Result<RadicalExtension> derived = branchFunction.rule().asRadical().derivative(variable);
+        if (derived.isErr()) {
+          return std::unexpected(derived.unwrapErr());
+        }
+        return Result<FunctionRule>(FunctionRule::radicalOf(derived.unwrap()));
+      }();
+      if (derivativeRule.isErr()) {
+        return std::unexpected(derivativeRule.unwrapErr());
+      }
+      if (derivativeRule.unwrap().isZero()) {
+        const Result<RealFunction> constant =
+            RealFunction::constant(Fraction(0, 1), branchFunction.variable()).restrict(interior.unwrap());
+        if (constant.isErr()) {
+          return std::unexpected(constant.unwrapErr());
+        }
+        derivedBranches.push_back(constant.unwrap());
+        continue;
+      }
+      if (derivativeRule.unwrap().variables().empty() && !derivativeRule.unwrap().holdsTower()) {
+        const Result<RationalFunction> rational = derivativeRule.unwrap().toRationalFunction();
+        if (rational.isErr()) {
+          return std::unexpected(rational.unwrapErr());
+        }
+        const Result<Fraction> value = rational.unwrap().evaluate(Scope());
+        if (value.isErr()) {
+          return std::unexpected(value.unwrapErr());
+        }
+        const Result<RealFunction> constant =
+            RealFunction::constant(value.unwrap(), branchFunction.variable()).restrict(interior.unwrap());
+        if (constant.isErr()) {
+          return std::unexpected(constant.unwrapErr());
+        }
+        derivedBranches.push_back(constant.unwrap());
+        continue;
+      }
+      const Result<RealFunction> made = RealFunction::make(derivativeRule.unwrap(), interior.unwrap());
+      if (made.isErr()) {
+        return std::unexpected(made.unwrapErr());
+      }
+      derivedBranches.push_back(made.unwrap());
+    }
+    if (derivedBranches.empty()) {
+      return Result<PiecewiseFunction>::err(MathsError::DerivativeNotSupported);
+    }
+    const Result<PiecewiseFunction> built = make(std::move(derivedBranches));
+    if (built.isErr()) {
+      return std::unexpected(built.unwrapErr());
+    }
+    PiecewiseFunction result = built.unwrap();
+    result.variable_ = variable_; // 全是常系数分支时 make 会回落到默认 x，这里保留原自变量名
+    return Result<PiecewiseFunction>(std::move(result));
   }
 
   // ==================== 像集 ====================

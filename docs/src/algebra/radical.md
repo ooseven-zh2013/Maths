@@ -43,6 +43,7 @@ RadicalExtension both  = RadicalExtension::sumOfRadicals({                      
 | 降一阶 | `toRationalFunction()` —— 无根号部分时降回有理函数，否则 `NotARational` |
 | 部分代入 | `substitute(Scope)` —— 变量换成有理函数（复合函数的前提，见下面的两条边界） |
 | 求值 | `evaluate(Scope)` / `evaluate(AlgebraicScope)` → `RealAlgebraicNumber`（变量全绑定为有理数或实代数数时） |
+| 求导 | `derivative(variable) -> Result<RadicalExtension>` —— 用 yᵢ² = fᵢ 的隐式/链式法则在 ℚ(x) 内求导 |
 | 输出 | `str()`、`latex()` |
 
 乘法的全部规则就是 `yᵢ² = fᵢ`：两个子集**相交**的生成元两两配对、换成对应被开方数之积，
@@ -66,6 +67,35 @@ RadicalExtension both  = RadicalExtension::sumOfRadicals({                      
 
 并起来之后仍然要满足独立性：`√x + √(4x)` 会因为 `x·4x = 4x²` 是平方而拒收
 （它们其实是同一个根号），`√x + √y` 会因为出现第二个变量而拒收。
+
+## 求导
+
+```cpp
+Result<RadicalExtension> derivative(const Variable &variable) const;
+```
+
+在根式域内用隐式/链式法则求导：由 `yᵢ² = fᵢ` 得
+
+```
+yᵢ' = fᵢ' / (2 yᵢ) = fᵢ' · yᵢ / (2 fᵢ)
+```
+
+于是对基单项式 `m_S = ∏_{i∈S} yᵢ` 有
+`m_S' = m_S · Σ_{i∈S} fᵢ' / (2 fᵢ)`，基掩码不变，只需把每个系数换成
+`c_S' + c_S · Σ_{i∈S} fᵢ' / (2 fᵢ)`（全部在 ℚ(x) 里完成）。
+和、积、商、常系数都会自动按这个公式落成同一域里的元素；不含求导变量的元素看作常数，导数为 0。
+
+| 原式 | 导数（等价根式形式） | 在点上的值 |
+| --- | --- | --- |
+| `√x` | `1/(2x)·√x`（即 `1/(2√x)`） | `x=4` → `1/4` |
+| `√(x²+1)` | `x/(x²+1)·√(x²+1)`（即 `x/√(x²+1)`） | `x=0` → `0` |
+| `√x + √(x+1)` | 逐项求导之和 | `x=3` → `1/(2√3) + 1/4` |
+| `√x·√(x+1)` | 乘积法则自动展开 | `x=3` → `1/√3 + √3/4` |
+| `1/√x` | `-√x/(2x²)` | `x=4` → `-1/16` |
+
+结果仍是 `RadicalExtension`（同一个根式域），可以继续调用 `evaluate` / `derivative`；
+中间有理函数求导失败（如 `NumericOverflow`）原样向上传播。
+变量不存在时按常数返回零元素。
 
 ## 部分代入：变量换成有理函数
 

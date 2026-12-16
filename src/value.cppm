@@ -92,8 +92,9 @@ public:
   Result<RealAlgebraicNumber> evaluate(const Scope &point) const;
 
   // 对 variable 求（偏）导。
-  // 支持有理式（含多元偏导）与代数系数有理式；纯数值（代数数）视为常数，导数为 0。
-  // 其余表示（根式 / 塔 / 分段）还没有导数实现，报 DerivativeNotSupported。
+  // 支持有理式（含多元偏导）、代数系数有理式、根式、一元塔与一元分段；
+  // 纯数值（代数数）视为常数，导数为 0。
+  // 多元塔 / 多元分段以及变量不符的情形报 DerivativeNotSupported。
   Result<Expression> derivative(const Variable &variable) const;
 
   // ==================== 逃生舱 ====================
@@ -444,6 +445,42 @@ inline Result<Expression> Expression::derivative(const Variable &variable) const
     Expression result;
     result.representation_ = Representation::AlgebraicRational;
     result.variables_ = derived.unwrap().variables();
+    result.assign(derived.unwrap());
+    return Result<Expression>(std::move(result));
+  }
+  if (radical_) {
+    const Result<RadicalExtension> derived = radical_->derivative(variable);
+    if (derived.isErr()) {
+      return std::unexpected(derived.unwrapErr());
+    }
+    Expression result;
+    result.representation_ = Representation::Radical;
+    result.variables_ = derived.unwrap().variables();
+    result.writtenAsAbsoluteValue_ = false;
+    result.assign(derived.unwrap());
+    return Result<Expression>(std::move(result));
+  }
+  if (tower_) {
+    const Result<TowerExtension> derived = tower_->derivative(variable);
+    if (derived.isErr()) {
+      return std::unexpected(derived.unwrapErr());
+    }
+    Expression result;
+    result.representation_ = Representation::Tower;
+    result.variables_ = derived.unwrap().variables();
+    result.writtenAsAbsoluteValue_ = false;
+    result.assign(derived.unwrap());
+    return Result<Expression>(std::move(result));
+  }
+  if (piecewise_) {
+    const Result<PiecewiseFunction> derived = piecewise_->derivative(variable);
+    if (derived.isErr()) {
+      return std::unexpected(derived.unwrapErr());
+    }
+    Expression result;
+    result.representation_ = Representation::Piecewise;
+    result.variables_ = {derived.unwrap().variable()};
+    result.writtenAsAbsoluteValue_ = false;
     result.assign(derived.unwrap());
     return Result<Expression>(std::move(result));
   }
