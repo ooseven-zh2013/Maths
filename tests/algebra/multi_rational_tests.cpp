@@ -109,7 +109,11 @@ int main() {
 
   // ---------- 渲染 ----------
   {
-    CHECK_EQ(frac("x+y", "2").latex(), value("x+y").latex()); // 分母是常数就不写分式
+    // 分母为 1 才省略分式线；分母是非 1 常数必须保留（否则会把 1/2 写成 1）
+    CHECK_EQ(frac("x+y", "1").latex(), value("x+y").latex());
+    CHECK_EQ(frac("x+y", "2").latex(), std::string("\\frac{x + y}{2}"));
+    CHECK_EQ(frac("x+y", "2").str(), std::string("(x + y)/(2)"));
+    CHECK_EQ(frac("1", "2").latex(), std::string("\\frac{1}{2}"));
     CHECK_TRUE(frac("x", "y").latex().find("frac") != std::string::npos);
     CHECK_TRUE(frac("x", "y").str().find('/') != std::string::npos);
   }

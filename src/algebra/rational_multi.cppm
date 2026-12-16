@@ -66,7 +66,8 @@ public:
 
   bool isZero() const { return numerator_.isZero(); }
   bool isOne() const { return numerator_ == denominator_; }
-  // 没有分母（或分母是常数）→ 能降回多项式
+  // 分母不含变量 → 能吸收进有理系数变成多项式
+  // ⚠️ 这**不**等于分母为 1：`make(x + y, 2)` 也是 polynomial，渲染时仍要写分式线
   bool isPolynomial() const { return denominator_.variables().empty(); }
 
   // ==================== 算术 ====================
@@ -246,6 +247,9 @@ private:
     return canceled;
   }
 
+  // 分母恰好是 1（常量多项式 1）—— 只有这时渲染才省略分式线
+  bool hasUnitDenominator() const { return denominator_ == one(); }
+
   // 分母首项系数为负 → 分子分母同时取负，让显示的符号稳定
   void normalizeSign() {
     const std::optional<Monomial> leading = leadingMonomial(denominator_);
@@ -256,7 +260,7 @@ private:
   }
 
   std::string render(bool useLatex) const {
-    if (isPolynomial()) {
+    if (hasUnitDenominator()) {
       return useLatex ? numerator_.latex() : numerator_.str();
     }
     const std::string top = useLatex ? numerator_.latex() : numerator_.str();
