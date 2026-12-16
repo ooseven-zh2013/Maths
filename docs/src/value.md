@@ -42,7 +42,7 @@ e.latex();  e.str();
 | `simplify()` | 各表示**都已经是规范形**，目前原样返回（见下「不做的事」） |
 | `substitute(const Scope&)` | 代入。支持有理式与根式 |
 | `evaluate(const Scope&)` | 在给定点求值 → `RealAlgebraicNumber`（**精确值**） |
-| `derivative(const Variable&)` | 对变量求（偏）导。支持有理式、代数系数有理式、根式扩张、一元塔与一元分段；纯数值视为常数返回有理式零；多元塔 / 多元分段仍返回 `DerivativeNotSupported` |
+| `derivative(const Variable&)` | 对变量求（偏）导。支持有理式、代数系数有理式、根式扩张、一元塔、一元分段与多元塔；纯数值视为常数返回有理式零；多元分段与变量不符返回 `DerivativeNotSupported` |
 | `representation()` | 当前用的哪种表示（**实现细节**，仅为诊断与测试公开） |
 | `asRational()` / `asAlgebraicNumber()` / … | **逃生舱**：返回对应类型的指针，不是那种表示则 `nullptr` |
 
@@ -97,7 +97,8 @@ Result<Expression> derivative(const Variable &variable) const;
 | `Radical` | 调用 `RadicalExtension::derivative`（yᵢ² = fᵢ 的隐式/链式法则），结果仍为 `Radical` 表示；`variables_` 跟着结果更新，`writtenAsAbsoluteValue_` 置 false |
 | `Tower` | 调用 `TowerExtension::derivative`（逐层链式法则），结果为 `Tower` 表示；变量不符报 `DerivativeNotSupported` |
 | `Piecewise` | 调用 `PiecewiseFunction::derivative`（逐支求导，定义域取分支内部去掉边界点），结果为 `Piecewise` 表示；变量不符报 `DerivativeNotSupported` |
-| `MultiTower` / `MultiPiecewise` | 暂不支持，返回 `DerivativeNotSupported` |
+| `MultiTower` | 调用 `MultiTowerExtension::derivative`（逐层链式法则），结果保持 `MultiTower` 表示；不含求导变量时返回同塔零元素 |
+| `MultiPiecewise` | 暂不支持，返回 `DerivativeNotSupported` |
 
 底层错误（如 `NumericOverflow`、根式/塔/分段内部的变量不符）原样向上传播；`writtenAsAbsoluteValue_` 在求导结果上统一为 `false`。
 
@@ -142,6 +143,14 @@ absolute.representation();  // Piecewise
 absolute.writtenAsAbsoluteValue();  // false
 // 导数定义域是 (-∞,0) ∪ (0,+∞)，x = 0 处不可导（evaluate 报 OutsideDomain）
 
+Scope multiPoint;
+multiPoint.assign(Variable("x"), Fraction(3, 1)).unwrap();
+multiPoint.assign(Variable("y"), Fraction(4, 1)).unwrap();
+auto multiTower = Expression::parse("\\sqrt{x^2+y^2}").unwrap()
+                       .derivative(Variable("x")).unwrap();
+multiTower.representation();  // MultiTower
+multiTower.evaluate(multiPoint);   // 3/5（在 x=3, y=4 处）
+
 // 仍未支持的表示 / 变量不符
 Expression::parse("|x-y|").unwrap().derivative(Variable("x"));
 // Err(DerivativeNotSupported)
@@ -149,9 +158,9 @@ Expression::parse("\\sqrt{1+\\sqrt{x}}").unwrap().derivative(Variable("y"));
 // Err(DerivativeNotSupported)
 ```
 
-失败诊断：多元塔 / 多元分段以及一元表示的求导变量与自身自变量不符时报 `DerivativeNotSupported`；
+失败诊断：多元分段以及一元表示的求导变量与自身自变量不符时报 `DerivativeNotSupported`；
 底层表示内部错误（如 `NumericOverflow`、`ExponentOverflow`）原样向上传播；
-定义域约束（`discardedConstraints`）保留在结果的有理式 / 代数系数有理式中。
+定义域约束（有理式的 `discardedConstraints` / 多元有理函数的 `discardedVariables`）保留在结果里。
 
 ## 为什么它单独成一个模块
 
@@ -164,7 +173,7 @@ Expression::parse("\\sqrt{1+\\sqrt{x}}").unwrap().derivative(Variable("y"));
 ## 不做的事
 
 - **不做最简根式化**：`\sqrt{4x}` 保持 `\sqrt{4x}`，不会化成 `2\sqrt{x}`。
-  这是刻意的（见 [tower.md](tower.md) 的说明）。
+  这是刻意的（见 [tower.md](algebra/tower.md) 的说明）。
 - **不替代底层类型**：`asXxx()` 那些逃生舱就是给「代码确实知道自己在处理哪种表示」的
   场合留的（例如渲染要读 `PiecewiseFunction` 的分支、给塔算定义域）。
   判据：**如果你先问「它是哪种表示」再决定怎么做，那段代码就是分派** ——

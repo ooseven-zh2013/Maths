@@ -1,6 +1,7 @@
 #include "../check.hpp"
 
 #include <iostream>
+#include <limits>
 #include <set>
 #include <string>
 
@@ -116,6 +117,65 @@ int main() {
     CHECK_EQ(frac("1", "2").latex(), std::string("\\frac{1}{2}"));
     CHECK_TRUE(frac("x", "y").latex().find("frac") != std::string::npos);
     CHECK_TRUE(frac("x", "y").str().find('/') != std::string::npos);
+  }
+
+  // ---------- 求导：商法则与偏导 ----------
+  {
+    CHECK_TRUE(frac("x", "y").derivative(Variable("x")).unwrap() == frac("1", "y"));
+    CHECK_TRUE(frac("x", "y").derivative(Variable("y")).unwrap() == frac("-x", "y^2"));
+    CHECK_TRUE(frac("x^2*y", "1").derivative(Variable("x")).unwrap() == frac("2*x*y", "1"));
+    CHECK_TRUE(frac("x^2*y", "1").derivative(Variable("y")).unwrap() == frac("x^2", "1"));
+    CHECK_TRUE(frac("x^2+y^2", "x*y").derivative(Variable("x")).unwrap() == frac("x^2-y^2", "x^2*y"));
+    CHECK_TRUE(frac("(x^2 + 1)", "x").derivative(Variable("x")).unwrap() == frac("x^2 - 1", "x^2"));
+
+    // 分母是非 1 常数：求导后仍要保留分式线（isPolynomial 不改变渲染规则）
+    const Result<MultiRationalFunction> scaled = frac("x^3", "2").derivative(Variable("x"));
+    CHECK_OK(scaled);
+    CHECK_TRUE(scaled.unwrap() == frac("3*x^2", "2"));
+    CHECK_TRUE(scaled.unwrap().isPolynomial());
+    CHECK_TRUE(scaled.unwrap().latex().find("\\frac") != std::string::npos);
+
+    // 二阶偏导可连续调用
+    const MultiRationalFunction twice =
+        frac("x^3", "1").derivative(Variable("x")).unwrap().derivative(Variable("x")).unwrap();
+    CHECK_TRUE(twice == frac("6*x", "1"));
+  }
+
+  // ---------- 求导：discardedVariables 与零/常数边界 ----------
+  {
+    const MultiRationalFunction identity = frac("x", "x");
+    CHECK_TRUE(identity.discardedVariables().count(Variable("x")) == 1);
+    const Result<MultiRationalFunction> identityDerived = identity.derivative(Variable("x"));
+    CHECK_OK(identityDerived);
+    CHECK_TRUE(identityDerived.unwrap().isZero());
+    CHECK_TRUE(identityDerived.unwrap().discardedVariables() == std::set<Variable>({Variable("x")}));
+
+    // 输入约掉过 x、y；求导时结果 1/y 又约掉 y —— 原约束与新约掉的都要留
+    const MultiRationalFunction canceled = frac("x^2*y", "x*y^2");
+    CHECK_TRUE(canceled.discardedVariables() == std::set<Variable>({Variable("x"), Variable("y")}));
+    const Result<MultiRationalFunction> canceledDerived = canceled.derivative(Variable("x"));
+    CHECK_OK(canceledDerived);
+    CHECK_TRUE(canceledDerived.unwrap() == frac("1", "y"));
+    CHECK_TRUE(canceledDerived.unwrap().discardedVariables() == std::set<Variable>({Variable("x"), Variable("y")}));
+
+    // 不含求导变量 → 零，仍保留已有的 discardedVariables
+    const Result<MultiRationalFunction> absent = canceled.derivative(Variable("z"));
+    CHECK_OK(absent);
+    CHECK_TRUE(absent.unwrap().isZero());
+    CHECK_TRUE(absent.unwrap().discardedVariables() == std::set<Variable>({Variable("x"), Variable("y")}));
+
+    // 零与常数
+    CHECK_TRUE(MultiRationalFunction().derivative(Variable("x")).unwrap().isZero());
+    CHECK_TRUE(MultiRationalFunction(Fraction(3, 2)).derivative(Variable("x")).unwrap().isZero());
+  }
+
+  // ---------- 求导：错误传播 ----------
+  {
+    const unsigned long long huge = static_cast<unsigned long long>(std::numeric_limits<long long>::max()) + 1ULL;
+    const Polynomial hugePolynomial = Monomial(Fraction(1, 1), VarPowers{{Variable("x"), huge}});
+    CHECK_ERR(MultiRationalFunction(hugePolynomial).derivative(Variable("x")), MathsError::NumericOverflow);
+    CHECK_ERR(MultiRationalFunction::make(poly("1"), hugePolynomial).unwrap().derivative(Variable("x")),
+              MathsError::NumericOverflow);
   }
 
   TEST_SUMMARY();

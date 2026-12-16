@@ -92,9 +92,9 @@ public:
   Result<RealAlgebraicNumber> evaluate(const Scope &point) const;
 
   // 对 variable 求（偏）导。
-  // 支持有理式（含多元偏导）、代数系数有理式、根式、一元塔与一元分段；
+  // 支持有理式（含多元偏导）、代数系数有理式、根式、一元塔、一元分段与多元塔；
   // 纯数值（代数数）视为常数，导数为 0。
-  // 多元塔 / 多元分段以及变量不符的情形报 DerivativeNotSupported。
+  // 多元分段以及一元表示变量不符的情形报 DerivativeNotSupported。
   Result<Expression> derivative(const Variable &variable) const;
 
   // ==================== 逃生舱 ====================
@@ -480,6 +480,18 @@ inline Result<Expression> Expression::derivative(const Variable &variable) const
     Expression result;
     result.representation_ = Representation::Piecewise;
     result.variables_ = {derived.unwrap().variable()};
+    result.writtenAsAbsoluteValue_ = false;
+    result.assign(derived.unwrap());
+    return Result<Expression>(std::move(result));
+  }
+  if (multiTower_) {
+    const Result<MultiTowerExtension> derived = multiTower_->derivative(variable);
+    if (derived.isErr()) {
+      return std::unexpected(derived.unwrapErr());
+    }
+    Expression result;
+    result.representation_ = Representation::MultiTower;
+    result.variables_ = derived.unwrap().variables();
     result.writtenAsAbsoluteValue_ = false;
     result.assign(derived.unwrap());
     return Result<Expression>(std::move(result));

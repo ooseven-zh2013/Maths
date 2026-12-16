@@ -152,6 +152,43 @@ public:
     return *this;
   }
 
+  // ==================== 求导 ====================
+
+  // 对 variable 求（偏）导：P/Q → (P′Q − P Q′)/Q²；系数视为常数。
+  // 结果走 make 只约公共单项式、规范化，并保留原式的 discardedVariables
+  // （原式没定义的点，导函数同样没定义；新约掉的变量由 make 自己记下）。
+  Result<MultiRationalFunction> derivative(const Variable &variable) const {
+    if (numerator_.isZero() || !variables().contains(variable)) {
+      MultiRationalFunction zero;
+      return Result<MultiRationalFunction>(zero.notingDiscarded(discarded_));
+    }
+    const Result<Polynomial> numeratorPrime = numerator_.derivative(variable);
+    if (numeratorPrime.isErr()) {
+      return std::unexpected(numeratorPrime.unwrapErr());
+    }
+    const Result<Polynomial> denominatorPrime = denominator_.derivative(variable);
+    if (denominatorPrime.isErr()) {
+      return std::unexpected(denominatorPrime.unwrapErr());
+    }
+    const Result<Polynomial> left = numeratorPrime.unwrap() * denominator_;
+    if (left.isErr()) {
+      return std::unexpected(left.unwrapErr());
+    }
+    const Result<Polynomial> right = numerator_ * denominatorPrime.unwrap();
+    if (right.isErr()) {
+      return std::unexpected(right.unwrapErr());
+    }
+    const Result<Polynomial> bottom = denominator_ * denominator_;
+    if (bottom.isErr()) {
+      return std::unexpected(bottom.unwrapErr());
+    }
+    Result<MultiRationalFunction> result = make(left.unwrap() - right.unwrap(), bottom.unwrap());
+    if (result.isErr()) {
+      return result;
+    }
+    return Result<MultiRationalFunction>(result.unwrap().notingDiscarded(discarded_));
+  }
+
   // ==================== 判等 ====================
 
   // 交叉相乘 —— **不需要规范形**就能判等

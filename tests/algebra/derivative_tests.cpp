@@ -346,10 +346,39 @@ int main() {
     CHECK_TRUE(piecewiseDerived.unwrap().asPiecewise() != nullptr);
     CHECK_TRUE(!piecewiseDerived.unwrap().asPiecewise()->domain().contains(RealAlgebraicNumber(Fraction(0, 1))));
 
+    // 多元塔：d/dx √(x²+y²) = x/√(x²+y²)
+    const Result<Expression> multiTower = Expression::parse("\\sqrt{x^2+y^2}").unwrap().derivative(Variable("x"));
+    CHECK_OK(multiTower);
+    CHECK_TRUE(multiTower.unwrap().representation() == Expression::Representation::MultiTower);
+    CHECK_TRUE(multiTower.unwrap().variables() == std::set<Variable>({Variable("x"), Variable("y")}));
+    Scope multiPoint;
+    multiPoint.assign(Variable("x"), Fraction(3, 1)).unwrap();
+    multiPoint.assign(Variable("y"), Fraction(4, 1)).unwrap();
+    CHECK_TRUE(multiTower.unwrap().evaluate(multiPoint).unwrap() == RealAlgebraicNumber(Fraction(3, 5)));
+
+    const Result<Expression> multiTowerY = Expression::parse("\\sqrt{x^2+y^2}").unwrap().derivative(Variable("y"));
+    CHECK_OK(multiTowerY);
+    CHECK_TRUE(multiTowerY.unwrap().representation() == Expression::Representation::MultiTower);
+    CHECK_TRUE(multiTowerY.unwrap().evaluate(multiPoint).unwrap() == RealAlgebraicNumber(Fraction(4, 5)));
+
+    // 不含求导变量的多元塔 → 零，仍保持 MultiTower 表示
+    const Result<Expression> multiTowerAbsent = Expression::parse("\\sqrt{x^2+y^2}").unwrap().derivative(Variable("z"));
+    CHECK_OK(multiTowerAbsent);
+    CHECK_TRUE(multiTowerAbsent.unwrap().representation() == Expression::Representation::MultiTower);
+    CHECK_TRUE(multiTowerAbsent.unwrap().asMultiTower() != nullptr);
+    CHECK_TRUE(multiTowerAbsent.unwrap().asMultiTower()->isZero());
+    CHECK_TRUE(multiTowerAbsent.unwrap().evaluate(multiPoint).unwrap() == RealAlgebraicNumber(Fraction(0, 1)));
+
+    // 嵌套多元塔也能求导
+    const Result<Expression> nestedMultiTower =
+        Expression::parse("\\sqrt{1+\\sqrt{x^2+y^2}}").unwrap().derivative(Variable("x"));
+    CHECK_OK(nestedMultiTower);
+    CHECK_TRUE(nestedMultiTower.unwrap().representation() == Expression::Representation::MultiTower);
+    CHECK_TRUE(nestedMultiTower.unwrap().evaluate(multiPoint).unwrap() ==
+               RealAlgebraicNumber::nthRootOf(Fraction(3, 200), 2).unwrap());
+
     // 仍未实现的表示与变量不符：明确报专属错误码，不静默给错
     CHECK_ERR(Expression::parse("|x-y|").unwrap().derivative(Variable("x")), MathsError::DerivativeNotSupported);
-    CHECK_ERR(Expression::parse("\\sqrt{x^2+y^2}").unwrap().derivative(Variable("x")),
-              MathsError::DerivativeNotSupported);
     CHECK_ERR(Expression::parse("\\sqrt{1+\\sqrt{x}}").unwrap().derivative(Variable("y")),
               MathsError::DerivativeNotSupported);
     CHECK_ERR(Expression::parse("|x|").unwrap().derivative(Variable("y")), MathsError::DerivativeNotSupported);

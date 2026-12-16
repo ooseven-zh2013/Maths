@@ -90,6 +90,17 @@ public:
     return values;
   }
 
+  // ==================== 求导 ====================
+
+  // 规则求导；定义域与原定义域**取交**（原有限制不丢，导数规则的天然定义域也并入）。
+  Result<MultiFunction> derivative(const Variable &variable) const {
+    const Result<MultiRationalFunction> derived = rule_.derivative(variable);
+    if (derived.isErr()) {
+      return std::unexpected(derived.unwrapErr());
+    }
+    return make(derived.unwrap(), domain_);
+  }
+
   // ==================== 收窄定义域 ====================
 
   Result<MultiFunction> restrict(const ConstraintSystem &subset) const {

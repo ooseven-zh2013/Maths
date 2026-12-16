@@ -53,14 +53,15 @@ inline bool holdsFor(Relation relation, const Fraction &value) {
 // 少了它，函数会在 x = 0 处静默给出 1 —— 那是本库最不能接受的一类错误。
 // 一元那边靠 `discardedConstraints` 记着，多元这边是 `discardedVariables()`。
 inline Result<ConstraintSystem> domainOf(const MultiRationalFunction &value) {
-  std::vector<AtomConstraint> atoms;
+  ConstraintSystem system;
   if (!value.denominator().variables().empty()) {
-    atoms.push_back(AtomConstraint(value.denominator(), Relation::NotEqual));
+    system = system.andWith(ConstraintSystem({AtomConstraint(value.denominator(), Relation::NotEqual)}));
   }
   for (const Variable &variable : value.discardedVariables()) {
-    atoms.push_back(AtomConstraint(Monomial(Fraction(1, 1), VarPowers{{variable, 1}}), Relation::NotEqual));
+    const AtomConstraint atom(Monomial(Fraction(1, 1), VarPowers{{variable, 1}}), Relation::NotEqual);
+    system = system.andWith(ConstraintSystem({atom}));
   }
-  return Result<ConstraintSystem>(ConstraintSystem(atoms));
+  return Result<ConstraintSystem>(std::move(system));
 }
 
 // {x : P(x₁,…,xₙ) ≥ 0}，P 是多元多项式。

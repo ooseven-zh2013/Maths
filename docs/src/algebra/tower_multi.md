@@ -62,6 +62,7 @@ root.evaluate(point(3, 4)).unwrap() == RealAlgebraicNumber(Fraction(5, 1)); // �
 | --- | --- |
 | `+` / `-` / `*` / 一元 `-` | 要求 `sameTower`，否则 `InvalidExpression` |
 | `dividedBy(rhs)` | 交叉相乘；除零 → `DivisionByZero`；不同塔 → `InvalidExpression` |
+| `derivative(variable)` | 对基变量求（偏）导；逐层链式法则 + 商法则，保持同一条塔 |
 | `lifting(value)` / `liftedWith(value)` | 把 ℚ(x₁,…,xₙ) 里的有理函数放进塔（第 0 层） |
 | `adjoiningElement(radicand)` | 往上接一层，被开方数是整个元素（分子分母都带） |
 | `adjoining(Flat)` | 往上接一层，被开方数只给分子平表（长度须 `2^d`，否则 `NestedRadical`） |
@@ -73,6 +74,31 @@ root.evaluate(point(3, 4)).unwrap() == RealAlgebraicNumber(Fraction(5, 1)); // �
 然后 `nthRoot(2)`。最后分子 / 分母平表逐项乘生成元求值再相除；
 分母为零报 `ZeroDenominator`。**只支持有理取值点**（`MultiRationalFunction::evaluate`
 收有理 `Scope`）。
+
+## 求导
+
+`derivative(variable)` 按 `relations` 逐层做链式法则：
+
+    yᵢ′ = fᵢ′ / (2 yᵢ)        （yᵢ² = fᵢ）
+
+层号从低到高算，第 i 层只用到更低的生成元；系数里的 `MultiRationalFunction`
+用 `MultiRationalFunction::derivative` 求偏导。拿到 `N′`、`D′` 后对元素
+`N/D` 用商法则 `(N′D − N D′)/D²`（用 `dividedBy` 交叉相乘）。`relations` 保持不变。
+
+```cpp
+MultiTowerExtension root = parseMultiTowerExpression("\\sqrt{x^2+y^2}").unwrap();
+MultiTowerExtension dx = root.derivative(Variable("x")).unwrap();
+dx == parseMultiTowerExpression("x/\\sqrt{x^2+y^2}").unwrap();  // true（交叉相乘判等）
+dx.evaluate(point(3, 4)).unwrap() == RealAlgebraicNumber(Fraction(3, 5)); // 3/5
+```
+
+- 不含 `variable` 时返回同塔零元素
+- 深度 0（ℚ(x₁,…,xₙ) 里的元素）退化成 `MultiRationalFunction::derivative`
+- 逐层除法产生的分母（如 `√(x²+y²)`）保留在平表分母里；在根式为零的点上求值
+  报 `ZeroDenominator`
+- 系数求导或塔运算的错误（如 `NumericOverflow`）原样向上传播
+- 本版的定义域 / 符号判定仍受限制：导数只表示形式元素，`evaluate` 才会检查
+  被开方数非负与分母非零
 
 ## 判等与渲染
 
