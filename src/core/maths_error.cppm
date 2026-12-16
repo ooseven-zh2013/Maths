@@ -37,6 +37,12 @@ enum class MathsError {
   // 被开方数跨变量就没法说清「在哪个变量上开方」。这条以前报的是笼统的
   // InvalidExpression，用户只能看到「不支持的表达式」，猜不出真因
   MultiVariableRadical,
+  // 绝对值里再套绝对值（||x-y||、||x|-y|）：每层绝对值都要按符号拆分支，
+  // 嵌套会让分支数组合爆炸，本库明确不做
+  NestedAbsoluteValue,
+  // 绝对值里带根号（|√(x²+y²)-1|）：内层根号要走塔表示、外层绝对值要按
+  // 区域分支，两种表示无法叠加。以前会被内部改写误报成 NestedRadical 或 InvalidExpression
+  AbsoluteValueOverRadical,
   NotAMonomial,
   NotAPolynomial,
   // 解析
@@ -94,6 +100,10 @@ inline std::string_view describe(MathsError error) {
     return "根号里不能再套根号（根式套根式本库不做）";
   case MathsError::MultiVariableRadical:
     return "根号里含多个变量（本库的根号只支持单变量）";
+  case MathsError::NestedAbsoluteValue:
+    return "绝对值里不能再套绝对值（内外层都要拆分支，分支数会指数增长）";
+  case MathsError::AbsoluteValueOverRadical:
+    return "绝对值里不能再带根号（内层根号要走塔、外层绝对值要按区域分支，两种表示叠不起来）";
   case MathsError::NotAMonomial:
     return "多项式无法化简为单项式";
   case MathsError::NotAPolynomial:

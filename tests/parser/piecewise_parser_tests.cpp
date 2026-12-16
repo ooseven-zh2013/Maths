@@ -139,8 +139,8 @@ int main() {
     CHECK_ERR(parsePiecewiseExpression("|a+b|"), MathsError::NotUnivariate);
     // 自己带了根号就照实说根号的事
     CHECK_ERR(parsePiecewiseExpression("\\sqrt{ab}"), MathsError::MultiVariableRadical);
-    // 先撞上的是套嵌：内部形式是 \sqrt{((a+b)-2\sqrt{ab})^2}，外层根号里已经有根号了
-    CHECK_ERR(parsePiecewiseExpression("|a+b-2\\sqrt{ab}|"), MathsError::NestedRadical);
+    // 绝对值里带多元根号：内层要走塔、外层要走区域分支，给专属码（不再误报 NestedRadical）
+    CHECK_ERR(parsePiecewiseExpression("|a+b-2\\sqrt{ab}|"), MathsError::AbsoluteValueOverRadical);
     // 根式套根式**曾经**报 NestedRadical（内部形式 √((x-2√x)²) 套上了）。
     // 现在改成**直接对 g 分支**，所以它能解析：
     //   |x-2√x| = { x-2√x 当 x-2√x ≥ 0 ; 2√x-x 当其余 }
@@ -175,6 +175,9 @@ int main() {
 
     // 落单的竖线原样留给解析器报错
     CHECK_ERR(parsePiecewiseExpression("|x"), MathsError::InvalidExpression);
+    // 嵌套绝对值：专属错误码，不是笼统的语法错
+    CHECK_ERR(parsePiecewiseExpression("||x|-1|"), MathsError::NestedAbsoluteValue);
+    CHECK_ERR(parsePiecewiseExpression("|x-|x||"), MathsError::NestedAbsoluteValue);
   }
 
   // ---------- 拒绝的输入 ----------

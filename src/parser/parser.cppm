@@ -906,6 +906,59 @@ inline std::string rewriteAbsoluteValues(std::string_view text) {
   }
 }
 
+// 有没有嵌套的绝对值（`||x-y||`、`|x-|y||`、`|x-|y|+1|`）。只在解析失败时用来
+// 区分诊断：合法的非嵌套写法（`|x|+|y|`、`|x||y|`）按从左到右配对后，每对之间
+// 的式子非空且不会以运算符结尾；嵌套时配对会错位，总会出现空串或残缺的式子。
+inline bool hasNestedAbsoluteValue(std::string_view text) {
+  std::vector<std::size_t> bars;
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    if (text[index] == '|') {
+      bars.push_back(index);
+    }
+  }
+  if (bars.size() < 4) {
+    return false;
+  }
+  for (std::size_t pair = 0; pair + 1 < bars.size(); pair += 2) {
+    std::size_t begin = bars[pair] + 1;
+    std::size_t end = bars[pair + 1];
+    while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])) != 0) {
+      ++begin;
+    }
+    while (end > begin && std::isspace(static_cast<unsigned char>(text[end - 1])) != 0) {
+      --end;
+    }
+    if (begin == end) {
+      return true;
+    }
+    const char last = text[end - 1];
+    if (last == '+' || last == '-' || last == '*' || last == '/' || last == '^' || last == '=' || last == '(' ||
+        last == ',') {
+      return true;
+    }
+  }
+  return false;
+}
+
+// 绝对值内部有没有根号（`|√(x²+y²)-1|`、`|√(ab)|`）。按成对竖线取内部文本。
+inline bool absoluteValueContainsRadical(std::string_view text) {
+  std::size_t cursor = 0;
+  while (true) {
+    const std::size_t open = text.find('|', cursor);
+    if (open == std::string_view::npos) {
+      return false;
+    }
+    const std::size_t close = text.find('|', open + 1);
+    if (close == std::string_view::npos) {
+      return false;
+    }
+    if (text.substr(open + 1, close - open - 1).find("\\sqrt") != std::string_view::npos) {
+      return true;
+    }
+    cursor = close + 1;
+  }
+}
+
 // 一个「被开方数是完全平方」的根号：g² 里的 g，以及它在改写后的文本里占的那一位
 struct SquareRadical {
   std::string placeholder; // 占位变量名（纯字母，不含花括号）
@@ -980,6 +1033,9 @@ inline Result<PiecewiseParseResult> parseAbsoluteValueOverTower(std::string_view
 } // namespace tower_parser_detail
 
 inline Result<PiecewiseParseResult> parsePiecewiseExpressionDetailed(std::string_view text) {
+  if (radical_branch_detail::hasNestedAbsoluteValue(text)) {
+    return std::unexpected(MathsError::NestedAbsoluteValue); // 嵌套绝对值：分支数会指数增长
+  }
   // 整条式子就是一个「内部带根号的绝对值」时走塔那一档（`|x-2\sqrt{x}|` 这类）。
   // 形状不匹配 → InvalidExpression，继续走下面的 `√(g²)` 改写路线；
   // 形状对但判不了符号 → 如实报错，不静默退回。
@@ -1134,6 +1190,26 @@ namespace tower_parser_detail {
 // 直接对 g 分支就没这个问题：`|g| = { g 当 g≥0 ; −g 当 g<0 }`。
 // 形状不匹配时返回 InvalidExpression，让调用方继续走原来的改写路线；
 // 形状对但判不了符号时如实报错，不静默退回。
+//
+// ⚠️ TowerExtension::variables() 是「塔建在 ℚ(x) 上」的简化接口，永远只报 x；
+// 要查这条塔实际用了哪些变量得扫关系与平表里的系数（解析器允许把多变量塞进塔里，
+// 这里正好靠它把多元根号从一元路径里分出去）。
+inline std::set<Variable> towerVariables(const TowerExtension &tower) {
+  std::set<Variable> names;
+  const auto collect = [&names](const TowerExtension::Flat &flat) {
+    for (const RationalFunction &coefficient : flat) {
+      const std::set<Variable> &used = coefficient.variables();
+      names.insert(used.begin(), used.end());
+    }
+  };
+  for (const TowerExtension::Flat &relation : tower.relations()) {
+    collect(relation);
+  }
+  collect(tower.coefficients());
+  collect(tower.denominator());
+  return names;
+}
+
 inline Result<PiecewiseParseResult> parseAbsoluteValueOverTower(std::string_view text) {
   const std::string normalized = expression_detail::normalizeLatex(text);
   if (normalized.size() < 2 || normalized.front() != '|' || normalized.back() != '|') {
@@ -1146,6 +1222,9 @@ inline Result<PiecewiseParseResult> parseAbsoluteValueOverTower(std::string_view
   Result<TowerExtension> value = parseTowerExpression(inner);
   if (value.isErr()) {
     return Result<PiecewiseParseResult>::err(value.unwrapErr());
+  }
+  if (towerVariables(value.unwrap()).size() > std::size_t(1)) {
+    return Result<PiecewiseParseResult>::err(MathsError::AbsoluteValueOverRadical); // 绝对值里带多元根号
   }
   Result<RealSet> nonNegative = whereNonNegativeOverTower(value.unwrap());
   if (nonNegative.isErr()) {
@@ -1506,6 +1585,12 @@ inline Result<MultiTowerExtension> parseMultiTowerExpression(std::string_view te
 inline Result<MultiPiecewiseFunction> parseMultiPiecewiseExpression(std::string_view text) {
   if (text.find('|') == std::string_view::npos) {
     return std::unexpected(MathsError::InvalidExpression); // 没绝对值就不是这一档
+  }
+  if (radical_branch_detail::hasNestedAbsoluteValue(text)) {
+    return std::unexpected(MathsError::NestedAbsoluteValue); // 嵌套绝对值：分支数会指数增长
+  }
+  if (radical_branch_detail::absoluteValueContainsRadical(text)) {
+    return std::unexpected(MathsError::AbsoluteValueOverRadical); // 绝对值里带根号：塔与区域叠加不了
   }
   // `|g|` → `\sqrt{g^2}`。之后只认「内容字面以 ^2 结尾」的根号 —— 那是
   // rewriteAbsoluteValues 自己造出来的形态，认它就够了，不去做多项式开方（那是因式分解）。

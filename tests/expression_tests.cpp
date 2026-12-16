@@ -135,6 +135,16 @@ int main() {
     // ⚠️ 曾想用 `\sqrt{x}+\sqrt{y}` 触发 RadicandsNotIndependent，实测**它能解析**
     // （2026-07 实测：加法与乘法都不报这个码）。所以这里不断言它 ——
     // **写不出触发条件的断言等于没断言**，不如不写。
+    // 多元绝对值的拒收各给专属码（不再笼统 InvalidExpression / 被误报成 NestedRadical）
+    CHECK_ERR(Expression::parse("||x-y||"), MathsError::NestedAbsoluteValue);
+    CHECK_ERR(Expression::parse("||x|-y|"), MathsError::NestedAbsoluteValue);
+    CHECK_ERR(Expression::parse("|x-|y||"), MathsError::NestedAbsoluteValue);
+    CHECK_ERR(Expression::parse("|x-|y|+1|"), MathsError::NestedAbsoluteValue);
+    CHECK_ERR(Expression::parse("|1+||x-y|||"), MathsError::NestedAbsoluteValue);
+    CHECK_ERR(Expression::parse("|\\sqrt{x^2+y^2}-1|"), MathsError::AbsoluteValueOverRadical);
+    CHECK_ERR(Expression::parse("|\\sqrt{ab}|"), MathsError::AbsoluteValueOverRadical);
+    // 并列的多个绝对值不是嵌套，仍要能解析
+    CHECK_OK(Expression::parse("|x|+|y|"));
   }
 
   TEST_SUMMARY();

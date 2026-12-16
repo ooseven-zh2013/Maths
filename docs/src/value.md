@@ -76,6 +76,9 @@ e.latex();  e.str();
   `NumericOverflow`（`2^{1/0}`、`0^{-1}`、`(-4)^{1/2}`）
 - 根号那档的 `RadicandIsSquare` / `RadicandsNotIndependent` 是在**整条输入按根号语法
   解析成功之后**才抛的（语法没问题，卡住的是「`√(x²)` 是 `|x|`」这种数学限制）
+- 绝对值的两个专属码：`NestedAbsoluteValue`（嵌套绝对值）与
+  `AbsoluteValueOverRadical`（绝对值里带根号且装不进分段/塔）—— 不再落回
+  `InvalidExpression`，也不再被内部改写的 `NestedRadical` 盖住
 
 ## 为什么它单独成一个模块
 

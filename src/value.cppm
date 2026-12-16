@@ -175,9 +175,22 @@ inline Result<Fraction> rationalPointValue(const Scope &point, const Variable &v
 template <class... Values> MathsError mostSpecific(const Values &...attempts) {
   MathsError reported = MathsError::InvalidExpression;
   auto consider = [&reported](const auto &attempt) {
-    if (attempt.isErr() && attempt.unwrapErr() != MathsError::InvalidExpression) {
-      reported = attempt.unwrapErr();
+    if (!attempt.isErr()) {
+      return;
     }
+    const MathsError error = attempt.unwrapErr();
+    if (error == MathsError::InvalidExpression) {
+      return;
+    }
+    // 嵌套绝对值是最确定的诊断，别被别的档覆盖
+    if (reported == MathsError::NestedAbsoluteValue) {
+      return;
+    }
+    // 「绝对值里带根号」是解析器明确认出来的，别被塔那档的内部形态 NestedRadical 盖掉
+    if (reported == MathsError::AbsoluteValueOverRadical && error == MathsError::NestedRadical) {
+      return;
+    }
+    reported = error;
   };
   (consider(attempts), ...);
   return reported;

@@ -102,6 +102,14 @@ int main() {
 
     // 没有绝对值就不是这一档
     CHECK_ERR(parseMultiPiecewiseExpression("x-y"), MathsError::InvalidExpression);
+
+    // 拒收的两种各给专属错误码：嵌套绝对值 / 绝对值里带根号
+    CHECK_ERR(parseMultiPiecewiseExpression("||x-y||"), MathsError::NestedAbsoluteValue);
+    CHECK_ERR(parseMultiPiecewiseExpression("|x-|y||"), MathsError::NestedAbsoluteValue);
+    CHECK_ERR(parseMultiPiecewiseExpression("|\\sqrt{x^2+y^2}-1|"), MathsError::AbsoluteValueOverRadical);
+    CHECK_ERR(parseMultiPiecewiseExpression("|\\sqrt{ab}|"), MathsError::AbsoluteValueOverRadical);
+    // 多个并列的绝对值不算嵌套，仍要走原路径
+    CHECK_OK(parseMultiPiecewiseExpression("|x|+|y|"));
   }
 
   // ---------- MultiRule：两种形态 ----------
