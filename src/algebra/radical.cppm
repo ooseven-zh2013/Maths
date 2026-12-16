@@ -257,6 +257,54 @@ public:
     return RadicalExtension(radicands_, std::move(cofactor), Validated{});
   }
 
+  // ==================== 求导 ====================
+  //
+  // 隐式/链式法则：y_i² = f_i ⇒ y_i' = f_i'/(2 y_i) = f_i'·y_i/(2 f_i)。
+  // 对基单项式 m_S = ∏_{i∈S} y_i：
+  //   m_S' = m_S · Σ_{i∈S} f_i'/(2 f_i)
+  // 于是基掩码不变，只需把每个系数 c_S 换成
+  //   c_S' + c_S · Σ_{i∈S} f_i'/(2 f_i)（全在 ℚ(x) 内完成）。
+  // 不含 variable 的元素按常数处理，导数为零。
+  Result<RadicalExtension> derivative(const Variable &variable) const {
+    if (isZero() || !containsVariable(variable)) {
+      return Result<RadicalExtension>(RadicalExtension(RationalFunction(Fraction(0, 1))));
+    }
+    std::vector<RationalFunction> logarithmicDerivatives(radicands_.size(), RationalFunction(Fraction(0, 1)));
+    for (std::size_t bit = 0; bit < radicands_.size(); ++bit) {
+      const Result<RationalFunction> radicandDerivative = radicands_[bit].derivative(variable);
+      if (radicandDerivative.isErr()) {
+        return std::unexpected(radicandDerivative.unwrapErr());
+      }
+      if (radicandDerivative.unwrap().isZero()) {
+        continue;
+      }
+      const RationalFunction doubled = RationalFunction(Fraction(2, 1)) * radicands_[bit];
+      const Result<RationalFunction> quotient = radicandDerivative.unwrap() / doubled;
+      if (quotient.isErr()) {
+        return std::unexpected(quotient.unwrapErr());
+      }
+      logarithmicDerivatives[bit] = quotient.unwrap();
+    }
+    std::vector<RationalFunction> derived(coefficients_.size(), RationalFunction(Fraction(0, 1)));
+    for (std::size_t mask = 0; mask < coefficients_.size(); ++mask) {
+      if (coefficients_[mask].isZero()) {
+        continue;
+      }
+      const Result<RationalFunction> coefficientDerivative = coefficients_[mask].derivative(variable);
+      if (coefficientDerivative.isErr()) {
+        return std::unexpected(coefficientDerivative.unwrapErr());
+      }
+      RationalFunction value = coefficientDerivative.unwrap();
+      for (std::size_t bit = 0; bit < radicands_.size(); ++bit) {
+        if ((mask & (std::size_t(1) << bit)) != 0 && !logarithmicDerivatives[bit].isZero()) {
+          value = value + coefficients_[mask] * logarithmicDerivatives[bit];
+        }
+      }
+      derived[mask] = value;
+    }
+    return Result<RadicalExtension>(RadicalExtension(radicands_, std::move(derived), Validated{}));
+  }
+
   // ==================== 化为更低一层 ====================
   // 与 toPolynomial / toMonomial / toFraction 同一套「尝试降一阶」命名
 

@@ -42,7 +42,7 @@ e.latex();  e.str();
 | `simplify()` | 各表示**都已经是规范形**，目前原样返回（见下「不做的事」） |
 | `substitute(const Scope&)` | 代入。支持有理式与根式 |
 | `evaluate(const Scope&)` | 在给定点求值 → `RealAlgebraicNumber`（**精确值**） |
-| `derivative(const Variable&)` | 对变量求（偏）导。支持有理式与代数系数有理式；纯数值视为常数返回有理式零；根式 / 塔 / 分段返回 `DerivativeNotSupported` |
+| `derivative(const Variable&)` | 对变量求（偏）导。支持有理式、代数系数有理式、根式扩张、一元塔与一元分段；纯数值视为常数返回有理式零；多元塔 / 多元分段仍返回 `DerivativeNotSupported` |
 | `representation()` | 当前用的哪种表示（**实现细节**，仅为诊断与测试公开） |
 | `asRational()` / `asAlgebraicNumber()` / … | **逃生舱**：返回对应类型的指针，不是那种表示则 `nullptr` |
 
@@ -94,7 +94,12 @@ Result<Expression> derivative(const Variable &variable) const;
 | `Rational` | 调用 `RationalFunction::derivative`，支持多元偏导 |
 | `AlgebraicRational` | 调用 `AlgebraicRationalFunction::derivative`（模板复用同一套商法则） |
 | 纯数值 `AlgebraicNumber` | 与变量无关，视为常数；返回 `Rational` 表示的零（`0`） |
-| `Radical` / `Tower` / `MultiTower` / `Piecewise` / `MultiPiecewise` | 暂不支持，返回 `DerivativeNotSupported`（`describe` 为「这种表示暂时不支持求导（目前只支持有理式与代数系数有理式）」） |
+| `Radical` | 调用 `RadicalExtension::derivative`（yᵢ² = fᵢ 的隐式/链式法则），结果仍为 `Radical` 表示；`variables_` 跟着结果更新，`writtenAsAbsoluteValue_` 置 false |
+| `Tower` | 调用 `TowerExtension::derivative`（逐层链式法则），结果为 `Tower` 表示；变量不符报 `DerivativeNotSupported` |
+| `Piecewise` | 调用 `PiecewiseFunction::derivative`（逐支求导，定义域取分支内部去掉边界点），结果为 `Piecewise` 表示；变量不符报 `DerivativeNotSupported` |
+| `MultiTower` / `MultiPiecewise` | 暂不支持，返回 `DerivativeNotSupported` |
+
+底层错误（如 `NumericOverflow`、根式/塔/分段内部的变量不符）原样向上传播；`writtenAsAbsoluteValue_` 在求导结果上统一为 `false`。
 
 ```cpp
 auto d = Expression::parse("x^2 + 3*x + 1").unwrap()
@@ -117,12 +122,35 @@ auto algebraic = Expression::parse("\\sqrt{2}*x").unwrap()
 algebraic.representation();  // AlgebraicRational
 algebraic.latex();           // "\\sqrt{2}"
 
-Expression::parse("\\sqrt{x}").unwrap().derivative(Variable("x"));
+Scope point;
+point.assign(Variable("x"), Fraction(4, 1)).unwrap();
+
+auto radical = Expression::parse("\\sqrt{x}").unwrap()
+                    .derivative(Variable("x")).unwrap();
+radical.representation();   // Radical
+radical.variables();        // {x}
+radical.evaluate(point);    // 1/4
+
+auto tower = Expression::parse("\\sqrt{1+\\sqrt{x}}").unwrap()
+                 .derivative(Variable("x")).unwrap();
+tower.representation();     // Tower
+tower.variables();          // {x}
+
+auto absolute = Expression::parse("|x|").unwrap()
+                    .derivative(Variable("x")).unwrap();
+absolute.representation();  // Piecewise
+absolute.writtenAsAbsoluteValue();  // false
+// 导数定义域是 (-∞,0) ∪ (0,+∞)，x = 0 处不可导（evaluate 报 OutsideDomain）
+
+// 仍未支持的表示 / 变量不符
+Expression::parse("|x-y|").unwrap().derivative(Variable("x"));
+// Err(DerivativeNotSupported)
+Expression::parse("\\sqrt{1+\\sqrt{x}}").unwrap().derivative(Variable("y"));
 // Err(DerivativeNotSupported)
 ```
 
-失败诊断：只有根式 / 塔 / 分段等没有导数实现的表示会报 `DerivativeNotSupported`；
-有理式与代数系数有理式内部的错误（如 `NumericOverflow`、`ExponentOverflow`）原样向上传播；
+失败诊断：多元塔 / 多元分段以及一元表示的求导变量与自身自变量不符时报 `DerivativeNotSupported`；
+底层表示内部错误（如 `NumericOverflow`、`ExponentOverflow`）原样向上传播；
 定义域约束（`discardedConstraints`）保留在结果的有理式 / 代数系数有理式中。
 
 ## 为什么它单独成一个模块

@@ -155,12 +155,24 @@ public:
                        [](const RationalFunction &coefficient) { return coefficient.isZero(); });
   }
 
-  // 塔建在 ℚ(x) 上，唯一的变量就是 x
+  // 元素里实际出现过的变量（被开方数、分子、分母的并集）；常数元素返回空集。
   std::set<Variable> variables() const {
     if (isConstant()) {
       return {};
     }
-    return {Variable("x")};
+    std::set<Variable> result;
+    const auto collect = [&result](const Flat &flat) {
+      for (const RationalFunction &coefficient : flat) {
+        const std::set<Variable> names = coefficient.variables();
+        result.insert(names.begin(), names.end());
+      }
+    };
+    for (const Flat &relation : relations_) {
+      collect(relation);
+    }
+    collect(coefficients_);
+    collect(denominator_);
+    return result;
   }
 
   // 是不是**同一条塔**（relations 逐条相同）。做算术前必须查：域不同就没法算。
@@ -181,24 +193,38 @@ public:
   // 用到的最高编号生成元（一个都没用上时返回 npos）。
   // ⚠️ 掩码 0 是**常数项**、不是 y₀，所以要从高位降到 1 为止。
   std::size_t highestGeneratorUsed() const {
-    for (std::size_t mask = coefficients_.size(); mask-- > 1;) {
-      if (!coefficients_[mask].isZero()) {
-        return static_cast<std::size_t>(std::countr_zero(mask));
+    const auto highestIn = [](const Flat &flat) -> std::size_t {
+      for (std::size_t mask = flat.size(); mask-- > 1;) {
+        if (!flat[mask].isZero()) {
+          return static_cast<std::size_t>(std::countr_zero(mask));
+        }
       }
+      return static_cast<std::size_t>(-1);
+    };
+    const std::size_t none = static_cast<std::size_t>(-1);
+    const std::size_t numerator = highestIn(coefficients_);
+    const std::size_t denominator = highestIn(denominator_);
+    if (numerator == none) {
+      return denominator;
     }
-    return static_cast<std::size_t>(-1);
+    if (denominator == none) {
+      return numerator;
+    }
+    return std::max(numerator, denominator);
   }
 
-  // 常数元素 = **一个生成元都没用上**，且非零的那些系数本身也不含变量。
-  // 两个条件都要：y₂ 的系数是常数 1，可「1·y₂」显然不是常数；
-  // 反过来深度 0 的元素装的是有理函数 x，它也含变量。
+  // 常数元素 = **分子分母都没用上生成元**，且非零系数本身也不含变量。
+  // 只看分子会把 1/(1+√x) 误判成常数 —— 分母也是元素的一部分。
   bool isConstant() const {
     if (highestGeneratorUsed() != static_cast<std::size_t>(-1)) {
       return false;
     }
-    return std::all_of(coefficients_.begin(), coefficients_.end(), [](const RationalFunction &coefficient) {
-      return coefficient.isZero() || coefficient.variables().empty();
-    });
+    const auto onlyConstantCoefficients = [](const Flat &flat) {
+      return std::all_of(flat.begin(), flat.end(), [](const RationalFunction &coefficient) {
+        return coefficient.isZero() || coefficient.variables().empty();
+      });
+    };
+    return onlyConstantCoefficients(coefficients_) && onlyConstantCoefficients(denominator_);
   }
 
   // ==================== 算术 ====================
@@ -312,6 +338,82 @@ public:
     return Result<TowerExtension>(TowerExtension(extended.unwrap().relations_, std::move(numerator)));
   }
 
+  // ==================== 求导 ====================
+  //
+  // 逐层链式法则：y_i² = f_i(y_0,…,y_{i−1})
+  //   y_i' = (f_i' 在前 i 层) / (2 y_i)
+  // 其中 f_i' 由该层平表对其系数求导、再逐项乘上生成元导数得到。
+  // 整个元素按商法则 (N/D)' = (N'D − ND')/D²；全程复用现有塔算术。
+  // 变量必须是塔里实际出现的变量（否则明确报 DerivativeNotSupported）。
+  Result<TowerExtension> derivative(const Variable &variable) const {
+    const std::size_t width = coefficients_.size();
+    const auto zeroElement = [this, width]() {
+      return TowerExtension(relations_, Flat(width, RationalFunction(Fraction(0, 1))));
+    };
+    if (isZero()) {
+      return Result<TowerExtension>(zeroElement());
+    }
+    const std::set<Variable> used = variables();
+    if (used.empty()) {
+      return Result<TowerExtension>(zeroElement());
+    }
+    if (used.count(variable) == 0) {
+      return Result<TowerExtension>::err(MathsError::DerivativeNotSupported);
+    }
+    std::vector<TowerExtension> generatorDerivatives;
+    generatorDerivatives.reserve(depth());
+    for (std::size_t index = 0; index < depth(); ++index) {
+      const Result<TowerExtension> relationDerivative =
+          derivativeFlat(relations_[index], generatorDerivatives, variable);
+      if (relationDerivative.isErr()) {
+        return std::unexpected(relationDerivative.unwrapErr());
+      }
+      const Result<TowerExtension> generator = generatorOf(*this, index);
+      if (generator.isErr()) {
+        return std::unexpected(generator.unwrapErr());
+      }
+      Flat twoFlat(width, RationalFunction(Fraction(0, 1)));
+      twoFlat[0] = RationalFunction(Fraction(2, 1));
+      const TowerExtension two(relations_, std::move(twoFlat));
+      const Result<TowerExtension> divided = two * generator.unwrap();
+      if (divided.isErr()) {
+        return std::unexpected(divided.unwrapErr());
+      }
+      const Result<TowerExtension> derivedGenerator = relationDerivative.unwrap().dividedBy(divided.unwrap());
+      if (derivedGenerator.isErr()) {
+        return std::unexpected(derivedGenerator.unwrapErr());
+      }
+      generatorDerivatives.push_back(derivedGenerator.unwrap());
+    }
+    const TowerExtension numerator(relations_, coefficients_);
+    const TowerExtension denominator(relations_, denominator_);
+    const Result<TowerExtension> numeratorDerivative = derivativeFlat(coefficients_, generatorDerivatives, variable);
+    if (numeratorDerivative.isErr()) {
+      return std::unexpected(numeratorDerivative.unwrapErr());
+    }
+    const Result<TowerExtension> denominatorDerivative = derivativeFlat(denominator_, generatorDerivatives, variable);
+    if (denominatorDerivative.isErr()) {
+      return std::unexpected(denominatorDerivative.unwrapErr());
+    }
+    const Result<TowerExtension> left = numeratorDerivative.unwrap() * denominator;
+    if (left.isErr()) {
+      return std::unexpected(left.unwrapErr());
+    }
+    const Result<TowerExtension> right = numerator * denominatorDerivative.unwrap();
+    if (right.isErr()) {
+      return std::unexpected(right.unwrapErr());
+    }
+    const Result<TowerExtension> top = left.unwrap() - right.unwrap();
+    if (top.isErr()) {
+      return std::unexpected(top.unwrapErr());
+    }
+    const Result<TowerExtension> bottom = denominator * denominator;
+    if (bottom.isErr()) {
+      return std::unexpected(bottom.unwrapErr());
+    }
+    return top.unwrap().dividedBy(bottom.unwrap());
+  }
+
   // ==================== 求值 ====================
 
   // 逐层嵌套调 nthRoot；最后 分子 ÷ 分母
@@ -399,6 +501,67 @@ private:
       return false; // 多变量：不是这一类退化
     }
     return univariate->squareFreePart().degree() != univariate->degree();
+  }
+
+  // 对一个平表（可能来自 relations 或某个元素的分子/分母）按链式法则求导。
+  // 系数 c_S(x) 求导仍在 ℚ(x) 里；基单项式求导用「去掉一位 × 该生成元导数」。
+  Result<TowerExtension> derivativeFlat(const Flat &flat, const std::vector<TowerExtension> &generatorDerivatives,
+                                        const Variable &variable) const {
+    const std::size_t width = coefficients_.size();
+    std::optional<TowerExtension> total;
+    const auto accumulate = [&total](const TowerExtension &term) -> Result<void> {
+      if (!total.has_value()) {
+        total = term;
+        return Result<void>();
+      }
+      const Result<TowerExtension> sum = total.value() + term;
+      if (sum.isErr()) {
+        return Result<void>::err(sum.unwrapErr());
+      }
+      total = sum.unwrap();
+      return Result<void>();
+    };
+    for (std::size_t mask = 0; mask < flat.size(); ++mask) {
+      const RationalFunction &coefficient = flat[mask];
+      if (coefficient.isZero()) {
+        continue;
+      }
+      const Result<RationalFunction> coefficientDerivative = coefficient.derivative(variable);
+      if (coefficientDerivative.isErr()) {
+        return std::unexpected(coefficientDerivative.unwrapErr());
+      }
+      if (!coefficientDerivative.unwrap().isZero()) {
+        Flat single(width, RationalFunction(Fraction(0, 1)));
+        single[mask] = coefficientDerivative.unwrap();
+        const Result<void> added = accumulate(TowerExtension(relations_, std::move(single)));
+        if (added.isErr()) {
+          return std::unexpected(added.unwrapErr());
+        }
+      }
+      for (std::size_t bit = 0; bit < depth(); ++bit) {
+        if ((mask & (std::size_t(1) << bit)) == 0) {
+          continue;
+        }
+        if (bit >= generatorDerivatives.size()) {
+          return Result<TowerExtension>::err(MathsError::DerivativeNotSupported);
+        }
+        Flat single(width, RationalFunction(Fraction(0, 1)));
+        single[mask ^ (std::size_t(1) << bit)] = coefficient;
+        const TowerExtension base(relations_, std::move(single));
+        const Result<TowerExtension> term = base * generatorDerivatives[bit];
+        if (term.isErr()) {
+          return std::unexpected(term.unwrapErr());
+        }
+        const Result<void> added = accumulate(term.unwrap());
+        if (added.isErr()) {
+          return std::unexpected(added.unwrapErr());
+        }
+      }
+    }
+    if (!total.has_value()) {
+      return Result<TowerExtension>(TowerExtension(relations_, Flat(width, RationalFunction(Fraction(0, 1)))));
+    }
+    return Result<TowerExtension>(std::move(total.value()));
   }
 
   // 两个平表在同一层内相乘 —— 「掩码两两配对 + 约化」，与 operator* 同一套
@@ -543,19 +706,25 @@ private:
       const bool negative = isNegative(flat[mask]);
       const RationalFunction magnitude = negative ? -flat[mask] : flat[mask];
       std::string piece;
-      for (std::size_t index = 0; index < depth(); ++index) {
-        if ((mask & (std::size_t(1) << index)) == 0) {
-          continue;
-        }
-        // 单位系数不印：`(1,1)·y₁` 应该是 `√x` 而不是 `1 √x`
-        if (!(mask == (std::size_t(1) << index) && isUnit(magnitude))) {
+      if (mask == 0) {
+        piece = useLatex ? magnitude.latex() : magnitude.str();
+      } else {
+        // 系数在整项里只印一次；单生成元且系数为 1 时省略 `1`（`√x` 而不是 `1 √x`）
+        if (!(std::popcount(mask) == 1 && isUnit(magnitude))) {
           piece += useLatex ? magnitude.latex() : magnitude.str();
           piece += useLatex ? " " : "*";
         }
-        piece += generatorText(index, useLatex);
-      }
-      if (piece.empty()) { // 纯常数项
-        piece = useLatex ? magnitude.latex() : magnitude.str();
+        bool firstGenerator = true;
+        for (std::size_t index = 0; index < depth(); ++index) {
+          if ((mask & (std::size_t(1) << index)) == 0) {
+            continue;
+          }
+          if (!firstGenerator) {
+            piece += useLatex ? " " : "*";
+          }
+          piece += generatorText(index, useLatex);
+          firstGenerator = false;
+        }
       }
       if (first) {
         if (negative) {

@@ -43,7 +43,7 @@ if (result.isErr()) { /* result.unwrapErr() */ }     // Result 路径
 | `MultiVariableRadical` | 根号里含多个变量（本库的根号只支持单变量）| `\sqrt{ab}`；`\sqrt{x}\sqrt{y}` |
 | `NestedAbsoluteValue` | 绝对值里不能再套绝对值（内外层都要拆分支，分支数会指数增长） | `\|\|x-y\|\|`、`\|\|x\|-y\|` |
 | `AbsoluteValueOverRadical` | 绝对值里不能再带根号（内层根号要走塔、外层绝对值要按区域分支，两种表示叠不起来） | `\|√(x²+y²)-1\|`、`\|√(ab)\|` |
-| `DerivativeNotSupported` | 这种表示暂时不支持求导（目前只支持有理式与代数系数有理式） | 对根式 / 塔 / 分段等表示调用 `Expression::derivative`（如 `\sqrt{x}`、`\sqrt{1+\sqrt{x}}`、绝对值分段） |
+| `DerivativeNotSupported` | 该表示或求导变量暂不支持求导（多元塔 / 多元分段尚未实现，一元表示要求变量一致） | 对多元塔 / 多元分段（如 `|x-y|`、`\sqrt{x^2+y^2}`）调用 `Expression::derivative`；一元塔 / 一元分段传入的变量与自身自变量不符（如对 `|x|` 求 `d/dy`）；分段所有分支都退化成孤立点 |
 | `EmptyCollection` | 样本为空或观测数不够，没有该统计量 | `maximumOf` / `meanOf` / `varianceOf` 收到空序列或空集；`sampleVarianceOf` 少于 2 个观测 |
 | `DomainNotDecidable` | 这层被开方数的符号判不了（定义域只支持每层对前一个生成元线性的情形） | 层的条件里一次出现多个生成元 |
 | `NotFiniteSet` | 不是有限点集（含区间块）—— 连续集合上的求和是积分，不是求和 | `sumOf(RealSet)` / `meanOf(RealSet)` 等收到含区间块的集合 |
