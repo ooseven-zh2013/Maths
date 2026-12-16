@@ -27,16 +27,22 @@
 | --- | --- | --- |
 | [algebraic_expression.md](src/algebra/algebraic_expression.md) | `src/algebra/expression.cppm` | `Variable`、`Monomial`、`Polynomial`、多项式带余除法 |
 | [rational_function.md](src/algebra/rational_function.md) | `src/algebra/rational.cppm` | 分式、三层化简、定义域约束、长除法归约 |
+| [rational_multi.md](src/algebra/rational_multi.md) | `src/algebra/rational_multi.cppm` | 多元有理函数 `MultiRationalFunction`：公共单项式约分、符号归一、交叉相乘判等 |
 | [scope.md](src/algebra/scope.md) | `src/algebra/scope.cppm` | 变量绑定表 `Scope`、代入与求值的实现 |
 | [algebraic.md](src/algebra/algebraic.md) | `src/algebra/algebraic.cppm` | 系数取实代数数的代数式（代数栈按系数参数化、`toAlgebraic` 提升）|
 | [radical.md](src/algebra/radical.md) | `src/algebra/radical.cppm` | 根式扩张 `RadicalExtension`：`√x`、`√(x²+1) + √(x²+2)` 这类含变量根号 |
 | [constraint.md](src/algebra/constraint.md) | `src/algebra/constraint.cppm` | 取值范围约束 `RangeConstraint`、解不等式、定义域、`Scope` 的集合约束 |
 | [constraint_system.md](src/algebra/constraint_system.md) | `src/algebra/constraint_system.cppm` | 多维点集：原子约束 `AtomConstraint` 与合取 `ConstraintSystem`、成员判定、可分离情形 |
+| [domain_multi.md](src/algebra/domain_multi.md) | `src/algebra/domain_multi.cppm` | 多元定义域：`ConstraintSystem` 表示、判空（可分离 / Fourier–Motzkin）、可分离取值范围 |
+| [region_multi.md](src/algebra/region_multi.md) | `src/algebra/region_multi.cppm` | 多元区域 `Region`：合取支的并（DNF）、交并补、逐支判空 |
 | [groebner.md](src/algebra/groebner.md) | `src/algebra/groebner.cppm` | Gröbner 基：等式组的一致性、消元 / 参数化 / 投影（Buchberger）|
 | [function.md](src/algebra/function.md) | `src/algebra/function.cppm` | 一元实函数 `RealFunction`（规则 + `RealSet` 定义域）：求值、四则、复合、集合拉回、像集 |
+| [function_multi.md](src/algebra/function_multi.md) | `src/algebra/function_multi.cppm` | 多元函数 `MultiFunction`：规则 + `ConstraintSystem` 定义域、点求值、四则 |
+| [rule.md](src/algebra/rule.md) | `src/algebra/rule.cppm` | 函数规则 `FunctionRule`：根式扩张或塔的包装、混合算术 |
 | [piecewise.md](src/algebra/piecewise.md) | `src/algebra/piecewise.cppm` | 分段函数 `PiecewiseFunction`：绝对值 `|x|`、逐点取大取小、分支归一化与四则 |
 | [aggregate.md](src/algebra/aggregate.md) | `src/algebra/aggregate.cppm` | 集合 → 数：求和 / 求积 / 最值 / 平均 / 方差 / 标准差、上确界与下确界 |
 | [tower.md](src/algebra/tower.md) | `src/algebra/tower.cppm` | 套嵌根号（单变量）：塔的构造、逐层条件、代入求值 |
+| [tower_multi.md](src/algebra/tower_multi.md) | `src/algebra/tower_multi.cppm` | 多元套嵌根号 `MultiTowerExtension`：平表之比、加层、求值、渲染 |
 | [piecewise_multi.md](src/algebra/piecewise_multi.md) | `src/algebra/piecewise_multi.cppm` | 多元分段：区域 + 规则、多元绝对值 |
 
 ### parser — 文本 → 式子
