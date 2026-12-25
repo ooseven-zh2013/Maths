@@ -175,4 +175,4 @@ docs/                           文档（模块、程序、测试、打包）
 
 ## 许可
 
-[MITNC-1.0-ClaudeVariants](LICENSE)（基于 MITNC-1.0 修改）
+[MITNC-1.1](LICENSE)

@@ -2,7 +2,7 @@
 name        = "maths"
 version     = "0.1.0"
 description = "精确有理数运算 + 符号代数（C++23 模块）"
-license     = "LicenseRef-MITNC-1.0-ClaudeVariants"
+license     = "LicenseRef-MITNC-1.1"
 standard    = "c++23"
 
 [targets.maths]
